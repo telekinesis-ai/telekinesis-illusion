@@ -12,7 +12,7 @@ from typing import Any, Callable
 from uuid import uuid4
 import yaml
 
-from telekinesis.illusion import config
+from telekinesis.illusion import config, sensor
 from telekinesis.illusion.utils.blender_env import isolate_user_extensions
 
 # Must run before bpy is imported. See blender_env.py for why.
@@ -40,6 +40,7 @@ from telekinesis.illusion.randomizer.randomizer_node import (
     BackgroundRandomizer,
     MaterialRandomizer,
     CameraPoseRandomizer,
+    CameraMountRandomizer,
     LightRandomizer,
     LightPoseRandomizer,
     NodeConfig,
@@ -71,7 +72,7 @@ class BinPickingWorker:
     group: part, container or distractor.
 
     Example:
-        worker = BinPickingWorker("configs/bin_picking_example.yaml")
+        worker = BinPickingWorker("configs/connector_bin_picking_0.4.0_v2.yaml")
         worker.generate()
         worker.merge_shards(preview=False)
     """
@@ -198,6 +199,12 @@ class BinPickingWorker:
             supercategory_map=supercategory_map,
             color_file_format=self._dataset_config.writer.image_format,
             jpg_quality=self._dataset_config.writer.jpg_quality,
+            color_transform=sensor.make_color_transform(
+                self._sensor_config,
+                linear=self._render_config.color_output == "linear",
+            ),
+            metadata_provider=self._scene_provenance,
+            include_camera_metadata=True,
         )
 
         # TODO: For RGB-D datasets, enable RenderConfig.depth and reuse
@@ -240,6 +247,7 @@ class BinPickingWorker:
             "lights",
             "pose_sampling",
             "randomizers",
+            "sensor",
         }
         if not isinstance(raw_config, Mapping):
             raise TypeError("The configuration must be a mapping of sections.")
@@ -275,6 +283,13 @@ class BinPickingWorker:
             "pose_sampling",
             config.PoseSamplingConfig,
             raw_config.get("pose_sampling", {}),
+        )
+        sensor_config = (
+            config.build_config(
+                "sensor", config.SensorConfig, raw_config["sensor"]
+            )
+            if raw_config.get("sensor") is not None
+            else None
         )
         if (
             not isinstance(raw_config["models"], list)
@@ -489,6 +504,8 @@ class BinPickingWorker:
         self._light_randomizer_configs = light_randomizer_configs
         self._light_pose_configs = light_pose_configs
         self._camera_pose_config = camera_pose_config
+        self._sensor_config = sensor_config
+
 
     def get_output_base_directory(self) -> Path:
         """
@@ -698,13 +715,18 @@ class BinPickingWorker:
             scale_matrix = Matrix.Diagonal((factor, factor, factor)).to_4x4()
             transformed = set()
             for model in group:
-                mesh = model.get_mesh_object().blender_obj.data
-                # Linked duplicates share this datablock - transform once, but
+                # Linked duplicates share these datablocks - transform once, but
                 # update every Model's bookkeeping so the next call computes
-                # its factor from a fresh baseline.
-                if mesh.name not in transformed:
-                    mesh.transform(scale_matrix)
-                    transformed.add(mesh.name)
+                # its factor from a fresh baseline. A CONVEX_HULL model's
+                # collision hull is scaled with its mesh.
+                for mesh_object in (
+                    model.get_mesh_object(),
+                    model.get_collision_mesh_object(),
+                ):
+                    mesh = mesh_object.get_mesh()
+                    if mesh.name not in transformed:
+                        mesh.transform(scale_matrix)
+                        transformed.add(mesh.name)
                 model.set_scale(new_scale)
             logger.info(
                 f"Re-scaled '{name}' by {factor} to {new_scale} "
@@ -812,18 +834,29 @@ class BinPickingWorker:
         Returns:
             A list of (node name, node, stage) tuples.
         """
-        nodes = [
-            (
-                "instance_randomizer_models",
-                ModelInstanceRandomizer(self._instance_configs["part"]),
-                STAGE_COMPOSITION,
-            ),
+        # Nodes run in insertion order, not grouped by stage: every instance
+        # node (props included) must come before the pose nodes, or parts
+        # cannot be dropped onto props such as neighbour bins.
+        role_nodes = {
+            role: ModelInstanceRandomizer(self._instance_configs[role])
+            for role in ("part", "container", "environment")
+            if role in self._instance_configs
+        }
+        nodes = []
+        self._scene_family_node = None
+        nodes += [
+            ("instance_randomizer_models", role_nodes["part"], STAGE_COMPOSITION),
             (
                 "instance_randomizer_containers",
-                ModelInstanceRandomizer(self._instance_configs["container"]),
+                role_nodes["container"],
                 STAGE_COMPOSITION,
             ),
         ]
+        if "environment" in role_nodes:
+            nodes.append(
+                ("instance_randomizer_props", role_nodes["environment"], STAGE_COMPOSITION)
+            )
+
 
         sample_pose = self._make_sample_pose()
         if self._pose_sampling_config.strategy == "grid":
@@ -957,7 +990,73 @@ class BinPickingWorker:
                 STAGE_CAMERA,
             )
         )
+        # Props in the "camera_mount" group ride along with the camera, such
+        # as a gripper below a wrist camera.
+        mounted = [
+            model_config.model_name
+            for model_config in self._model_configs
+            if "camera_mount" in model_config.groups
+        ]
+        if mounted:
+            nodes.append(
+                (
+                    "camera_mount_randomizer",
+                    CameraMountRandomizer(mounted),
+                    STAGE_CAMERA,
+                )
+            )
         return nodes
+
+    def _scene_provenance(self) -> dict:
+        """Sampled scene parameters of the current sample, for each image."""
+        scene = bpy.context.scene
+        provenance: dict[str, Any] = {
+            "view_transform": scene.view_settings.view_transform,
+            "exposure": float(scene.view_settings.exposure),
+        }
+        world = scene.world
+        if world is not None and world.use_nodes:
+            for node in world.node_tree.nodes:
+                if node.type == "BACKGROUND":
+                    provenance["background_strength"] = float(
+                        node.inputs["Strength"].default_value
+                    )
+                elif node.type == "TEX_ENVIRONMENT" and node.image is not None:
+                    provenance["background"] = node.image.name
+                elif node.type == "MAPPING":
+                    provenance["background_rotation_z"] = float(
+                        node.inputs["Rotation"].default_value[2]
+                    )
+        provenance["lights"] = [
+            {
+                "name": obj.name,
+                "type": obj.data.type,
+                "power": float(obj.data.energy),
+                "color": [float(c) for c in obj.data.color],
+                "location": [float(v) for v in obj.matrix_world.translation],
+            }
+            for obj in scene.objects
+            if obj.type == "LIGHT"
+        ]
+        visible = self._environment.get_visible_model_names()
+        models = self._environment.get_models()
+        by_role: dict[str, list] = {}
+        materials: dict[str, list] = {}
+        for name in visible:
+            base = name.split("_INSTANCE_")[0]
+            role = next(
+                (r for r, names in self._model_names_by_role.items() if base in names),
+                "unknown",
+            )
+            by_role.setdefault(role, []).append(base)
+            blender_obj = models[name].get_mesh_object().blender_obj
+            materials[name] = [
+                slot.material.name if slot.material else None
+                for slot in blender_obj.material_slots
+            ]
+        provenance["models"] = {role: sorted(v) for role, v in by_role.items()}
+        provenance["materials"] = materials
+        return {"illusion": provenance}
 
     def generate(self) -> None:
         """

@@ -71,6 +71,7 @@ entrypoint are not included in this source tree.
 | [BlenderEngine](src/telekinesis/illusion/core/engine.py) | Configures rendering and physics, simulates the scene, and produces captured batches. Uses `config.RenderConfig` and `config.PhysicsConfig`. |
 | [RenderResult](src/telekinesis/illusion/types/render_result.py) | Carries rendered pass data, category mappings, and capture metadata independently of the scene's lifetime. |
 | [Writer / CocoWriter](src/telekinesis/illusion/writer/writer.py) | Declares required segmentation attributes and writes a captured batch, returning the number of images written. |
+| [sensor](src/telekinesis/illusion/sensor/) | Camera sensor and ISP simulation applied to rendered images. Models white-balance, noise, Bayer mosaic/demosaic, tone curves, and in-camera sharpening. Depends only on NumPy and OpenCV; can be used offline. |
 
 Workers assemble these components from configuration and manage runs or shards.
 Dataset merging, train/validation/test splitting, and format conversion happen

@@ -232,3 +232,7 @@ settings.json
 
 # Mac
 .DS_Store
+
+# Data
+assets/
+assets-depricated/

@@ -28,6 +28,7 @@ Attributes:
     POSE_SAMPLING_STRATEGIES: Strategies for placing parts in a container.
     RENDER_DEVICES: Render devices. GPU devices fall back to the CPU when they
         are unavailable.
+    VIEW_TRANSFORMS: Colour management view transforms of Blender 4.x.
     IMAGE_FORMATS: File formats of written color images.
     DATASET_FORMATS: Formats a merged dataset can be exported to.
     POSE_SAMPLER_CONFIGS: Camera and light pose sampler names mapped to the
@@ -61,7 +62,7 @@ LIGHT_PROPERTIES = {
     "spot_blend": ("spot_blend", ("SPOT",), 0.0, 1.0),
 }
 UV_MAPPING_METHODS = ("smart", "cube", "cylinder", "sphere")
-MODEL_ROLES = frozenset({"part", "container", "distractor"})
+MODEL_ROLES = frozenset({"part", "container", "distractor", "environment"})
 COLLISION_SHAPES = frozenset(
     {
         "BOX",
@@ -79,6 +80,9 @@ MATERIAL_PREPROCESSING_MODES = frozenset({"replace", "preserve"})
 MATERIAL_MODES = frozenset({"active", "model", "slots"})
 POSE_SAMPLING_STRATEGIES = frozenset({"random", "grid"})
 RENDER_DEVICES = frozenset({"CPU", "CUDA", "OPTIX", "HIP", "METAL"})
+VIEW_TRANSFORMS = frozenset(
+    {"Standard", "Filmic", "AgX", "Khronos PBR Neutral", "Raw"}
+)
 IMAGE_FORMATS = frozenset({"JPEG", "PNG"})
 DATASET_FORMATS = frozenset({"coco", "yolo"})
 
@@ -724,10 +728,17 @@ class ModelConfig(AssetConfig):
         groups: Selection groups, independent of annotation categories. A
             string or sequence is stored as a tuple including slash-separated
             ancestors.
+        collision_max_vertices: Largest number of vertices of the convex hull
+            that a ``"CONVEX_HULL"`` model collides with, in physics and in
+            collision-free placement. The hull of the mesh vertices is reduced
+            to this many evenly spread hull vertices; the reduced hull lies
+            inside the exact hull. Fewer vertices simulate faster. ``None``
+            keeps every hull vertex. Ignored for other collision shapes.
 
     Example:
         model = ModelConfig(
-            "assets/models/mechanical_parts/gearwheel_1.glb", "gear"
+            "assets/models/parts/mechanical_parts/gearwheels/gearwheel_1.glb",
+            "gear",
         )
     """
 
@@ -743,6 +754,7 @@ class ModelConfig(AssetConfig):
     material_preprocessing: str = "replace"
     uv_mapping: str = "smart"
     groups: str | Sequence[str] = ()
+    collision_max_vertices: int | None = 2000
 
     def __post_init__(self) -> None:
         """Validate the model settings and normalize scale and groups.
@@ -774,6 +786,9 @@ class ModelConfig(AssetConfig):
         if self.category_id is not None:
             _check_int("category_id", self.category_id, 0)
         _check_choice("collision_shape", self.collision_shape, COLLISION_SHAPES)
+        if self.collision_max_vertices is not None:
+            # A convex hull needs at least four points.
+            _check_int("collision_max_vertices", self.collision_max_vertices, 4)
         _check_choice("shading", self.shading, SHADING_MODES)
         _check_choice(
             "material_preprocessing",
@@ -831,6 +846,7 @@ class ModelConfig(AssetConfig):
         uv_mapping: str = "smart",
         *,
         groups: str | Sequence[str] = (),
+        collision_max_vertices: int | None = 2000,
     ) -> Self:
         """Create the config of one existing local model file.
 
@@ -856,6 +872,7 @@ class ModelConfig(AssetConfig):
             material_preprocessing,
             uv_mapping,
             groups,
+            collision_max_vertices,
         )
 
     @classmethod
@@ -1051,6 +1068,9 @@ class CameraConfig(BaseConfig):
             pose.
         rotation: Initial XYZ Euler rotation in degrees. ``None`` uses a
             default pose.
+        intrinsics: Calibrated pinhole intrinsics ``[fx, fy, cx, cy]`` in
+            pixels for image_width x image_height. Overrides focal_length,
+            field_of_view, pixel aspect and shift.
 
     Example:
         camera_config = CameraConfig(image_width=640, image_height=480)
@@ -1068,6 +1088,7 @@ class CameraConfig(BaseConfig):
     shift_y: float | None = 0.0
     location: tuple[float, float, float] | None = None
     rotation: tuple[float, float, float] | None = None
+    intrinsics: tuple[float, float, float, float] | None = None
 
     def __post_init__(self) -> None:
         """Validate the camera settings.
@@ -1120,6 +1141,21 @@ class CameraConfig(BaseConfig):
                     name,
                     tuple(as_vector3(getattr(self, name), name).tolist()),
                 )
+        if self.intrinsics is not None:
+            values = self.intrinsics
+            if (
+                isinstance(values, (str, bytes))
+                or not isinstance(values, Sequence)
+                or len(values) != 4
+            ):
+                raise ValueError(
+                    f"intrinsics: must be [fx, fy, cx, cy], got {values!r}."
+                )
+            for value in values:
+                _check_number("intrinsics", value, 0.0, exclusive_minimum=True)
+            object.__setattr__(
+                self, "intrinsics", tuple(float(v) for v in values)
+            )
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1193,6 +1229,34 @@ class RenderConfig(BaseConfig):
         verbose: Whether to print the Blender render output.
         depth: Whether to render a depth pass.
         normals: Whether to render a surface normal pass.
+        view_transform: Colour management view transform, one of
+            :data:`VIEW_TRANSFORMS`. ``None`` keeps the default (Filmic).
+            ``Standard`` clips highlights like most camera sensors.
+        look: Colour management look, such as ``"Medium High Contrast"``.
+            ``None`` keeps the default.
+        exposure: ``[min, max]`` exposure in stops, sampled per render.
+            ``None`` keeps the default of 0.
+        background_strength: ``[min, max]`` HDRI strength, sampled per
+            render. ``None`` keeps 1.0.
+        background_rotation: ``[min, max]`` HDRI rotation about Z in
+            degrees, sampled per render. ``None`` keeps 0.
+        bevel_radius: ``[min, max]`` render-time edge rounding in meters,
+            sampled per render. Real parts have small fillets that catch a
+            highlight line; CAD edges are perfectly sharp. ``None`` disables.
+        bevel_models: Model-name prefixes whose materials get the bevel.
+            ``None`` bevels every material; the Bevel node traces extra
+            rays, so limiting it to small parts keeps rendering fast.
+        denoiser: ``"OPENIMAGEDENOISE"`` (default), ``"OPTIX"``, or ``None``
+            for no denoising. A denoiser smooths fine texture (weave, grain)
+            into a waxy look; without one, raise ``samples`` and let the
+            sensor model's noise stand in for the camera's.
+        color_output: ``"display"`` (default) renders through the view
+            transform to an 8-bit image. ``"linear"`` writes scene-linear
+            32-bit EXR radiance and leaves exposure, sensor clipping and the
+            tone curve to the sensor model (``SensorConfig.exposure_ev``), so
+            highlights clip where a sensor would and shadows keep their
+            precision; ``view_transform``, ``look`` and ``exposure`` then do
+            not affect the colour image.
 
     Example:
         render_config = RenderConfig(device="CPU", samples=16)
@@ -1205,6 +1269,15 @@ class RenderConfig(BaseConfig):
     verbose: bool = False
     depth: bool = False
     normals: bool = False
+    view_transform: str | None = None
+    look: str | None = None
+    exposure: tuple[float, float] | None = None
+    background_strength: tuple[float, float] | None = None
+    background_rotation: tuple[float, float] | None = None
+    bevel_radius: tuple[float, float] | None = None
+    bevel_models: tuple[str, ...] | None = None
+    denoiser: str | None = "OPENIMAGEDENOISE"
+    color_output: str = "display"
 
     def __post_init__(self) -> None:
         """Validate the render settings.
@@ -1213,6 +1286,32 @@ class RenderConfig(BaseConfig):
             ValueError: If a setting is invalid.
         """
         _check_choice("device", self.device, RENDER_DEVICES)
+        _check_choice("color_output", self.color_output, ("display", "linear"))
+        if self.denoiser is not None:
+            _check_choice("denoiser", self.denoiser, ("OPENIMAGEDENOISE", "OPTIX"))
+        if self.view_transform is not None:
+            _check_choice(
+                "view_transform", self.view_transform, VIEW_TRANSFORMS
+            )
+        if self.bevel_models is not None:
+            object.__setattr__(
+                self, "bevel_models", _as_names("bevel_models", self.bevel_models)
+            )
+        if self.look is not None and (
+            not isinstance(self.look, str) or not self.look.strip()
+        ):
+            raise ValueError(f"look: must be a look name, got {self.look!r}.")
+        for name, minimum in (
+            ("exposure", -10.0),
+            ("background_strength", 0.0),
+            ("background_rotation", -360.0),
+            ("bevel_radius", 0.0),
+        ):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(
+                    self, name, _as_interval(name, value, minimum)
+                )
         if self.samples is not None:
             _check_int("samples", self.samples, 1)
         if self.noise_threshold is not None:
@@ -1223,6 +1322,157 @@ class RenderConfig(BaseConfig):
                 exclusive_minimum=True,
             )
         _check_int("max_retries", self.max_retries, 0)
+
+
+@dataclasses.dataclass(frozen=True)
+class SensorConfig(BaseConfig):
+    """Camera sensor and ISP effects applied to every rendered image.
+
+    Each effect is a ``[min, max]`` range sampled independently per image,
+    or ``None`` to disable it. The effects run in camera order; see
+    :mod:`telekinesis.illusion.sensor`. Values are in display-referred
+    8-bit space unless noted.
+
+    Attributes:
+        probability: Chance that an image is processed at all.
+        white_balance: Per-channel gain range; gains are normalised to a
+            mean of 1, so only the tint changes.
+        gain: Brightness multiplier.
+        blur_sigma: Gaussian optical blur in pixels.
+        motion_blur: Length in pixels of a straight motion-blur streak over
+            the whole image (a camera moving during the exposure), in a
+            direction drawn per image. Lengths under 1 leave the image.
+        contrast: Contrast around mid-grey (1 keeps the image).
+        gamma: Tone gamma (>1 brightens mid-tones).
+        saturation: Colour saturation multiplier.
+        vignetting: Corner darkening fraction.
+        shot_noise: Signal-dependent noise variance per intensity level.
+        read_noise: Signal-independent noise sigma in 8-bit levels.
+        chroma_noise: Fraction of noise that differs between channels
+            (0 is luminance-only noise).
+        sharpen_amount: In-camera unsharp-mask amount.
+        sharpen_sigma: Unsharp-mask radius in pixels.
+        jpeg_quality: In-camera JPEG quality range, as integers.
+        mode: ``"display"`` (default) applies every effect to the
+            display-referred 8-bit image. ``"raw"`` runs a camera pipeline:
+            undo the sRGB curve to approximate linear light, optical and
+            motion blur, a Bayer mosaic, shot and read noise on the mosaic in
+            linear 8-bit units, demosaicing, in-camera denoising, white
+            balance and gain, the sRGB curve with gamma, contrast and
+            saturation, vignetting, then sharpening. Noise then grows with
+            brightness in linear light, is coloured by the demosaic and
+            softened by the ISP, as in a real camera; ``chroma_noise`` is
+            ignored.
+        bayer_pattern: Colour-filter layout for ``"raw"``: ``"RGGB"``,
+            ``"BGGR"``, ``"GRBG"`` or ``"GBRG"``.
+        demosaic: Demosaicing for ``"raw"``: ``"bilinear"``, ``"vng"``
+            (gradient-based) or ``"ea"`` (edge-aware).
+        isp_denoise: In-camera denoising strength for ``"raw"``, the
+            ``h`` of OpenCV's non-local means in 8-bit levels (0 = off).
+        noise_blur: Size (Gaussian sigma, px) of the blotchy part of the
+            noise. Real camera noise is spatially correlated by the ISP; see
+            :func:`telekinesis.illusion.sensor.noise_field`.
+        noise_blur_mix: Share of the noise variance that is blotchy
+            (0 = independent per pixel, the old behaviour).
+        exposure_ev: Exposure in stops applied to linear renders
+            (``RenderConfig.color_output="linear"``) before white balance,
+            gain, sensor clipping at 1.0 and the sRGB tone curve. Ignored for
+            8-bit renders.
+
+    Example:
+        sensor_config = SensorConfig(read_noise=(1.0, 3.0))
+    """
+
+    RANGE_FIELDS = (
+        "gain",
+        "blur_sigma",
+        "motion_blur",
+        "contrast",
+        "gamma",
+        "saturation",
+        "vignetting",
+        "shot_noise",
+        "read_noise",
+        "chroma_noise",
+        "sharpen_amount",
+        "sharpen_sigma",
+        "isp_denoise",
+        "noise_blur",
+        "noise_blur_mix",
+        "exposure_ev",
+    )
+    _RANGE_LIMITS = {
+        "gain": (0.0, 10.0),
+        "blur_sigma": (0.0, 20.0),
+        "motion_blur": (0.0, 200.0),
+        "contrast": (0.0, 5.0),
+        "gamma": (0.05, 10.0),
+        "saturation": (0.0, 5.0),
+        "vignetting": (0.0, 1.0),
+        "shot_noise": (0.0, 100.0),
+        "read_noise": (0.0, 100.0),
+        "chroma_noise": (0.0, 1.0),
+        "sharpen_amount": (0.0, 10.0),
+        "sharpen_sigma": (0.1, 20.0),
+        "isp_denoise": (0.0, 50.0),
+        "noise_blur": (0.0, 20.0),
+        "noise_blur_mix": (0.0, 1.0),
+        "exposure_ev": (-20.0, 20.0),
+    }
+    SENSOR_MODES = ("display", "raw")
+    BAYER_PATTERNS = ("RGGB", "BGGR", "GRBG", "GBRG")
+    DEMOSAIC_METHODS = ("bilinear", "vng", "ea")
+
+    probability: float = 1.0
+    white_balance: tuple[float, float] | None = None
+    gain: tuple[float, float] | None = None
+    blur_sigma: tuple[float, float] | None = None
+    motion_blur: tuple[float, float] | None = None
+    contrast: tuple[float, float] | None = None
+    gamma: tuple[float, float] | None = None
+    saturation: tuple[float, float] | None = None
+    vignetting: tuple[float, float] | None = None
+    shot_noise: tuple[float, float] | None = None
+    read_noise: tuple[float, float] | None = None
+    chroma_noise: tuple[float, float] | None = None
+    sharpen_amount: tuple[float, float] | None = None
+    sharpen_sigma: tuple[float, float] | None = None
+    jpeg_quality: tuple[int, int] | None = None
+    mode: str = "display"
+    bayer_pattern: str = "RGGB"
+    demosaic: str = "ea"
+    isp_denoise: tuple[float, float] | None = None
+    noise_blur: tuple[float, float] | None = None
+    noise_blur_mix: tuple[float, float] | None = None
+    exposure_ev: tuple[float, float] | None = None
+
+    def __post_init__(self) -> None:
+        """Validate the effect ranges.
+
+        Raises:
+            ValueError: If a range is invalid.
+        """
+        _check_number("probability", self.probability, 0.0, 1.0)
+        _check_choice("mode", self.mode, self.SENSOR_MODES)
+        _check_choice("bayer_pattern", self.bayer_pattern, self.BAYER_PATTERNS)
+        _check_choice("demosaic", self.demosaic, self.DEMOSAIC_METHODS)
+        for name, (minimum, maximum) in self._RANGE_LIMITS.items():
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(
+                    self, name, _as_interval(name, value, minimum, maximum)
+                )
+        if self.white_balance is not None:
+            object.__setattr__(
+                self,
+                "white_balance",
+                _as_interval("white_balance", self.white_balance, 0.1, 10.0),
+            )
+        if self.jpeg_quality is not None:
+            low, high = _as_interval(
+                "jpeg_quality", self.jpeg_quality, 1, 100
+            )
+            object.__setattr__(self, "jpeg_quality", (int(low), int(high)))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1385,6 +1635,22 @@ class ModelPoseRandomizerConfig(BaseConfig):
             )
 
 
+def _check_wear(config: Any) -> None:
+    """Check that a material config's wear is None or a mapping; copy it.
+
+    Raises:
+        TypeError: If wear is neither None nor a mapping.
+    """
+    if config.wear is None:
+        return
+    if not isinstance(config.wear, Mapping):
+        raise TypeError(
+            "wear: must be a mapping of wear settings (dust, edge_wear, "
+            f"scratches, ...), got {config.wear!r}."
+        )
+    object.__setattr__(config, "wear", dict(config.wear))
+
+
 @dataclasses.dataclass(frozen=True)
 class PrincipledMaterialConfig(BaseConfig):
     """Procedural Principled BSDF material recipe.
@@ -1397,6 +1663,13 @@ class PrincipledMaterialConfig(BaseConfig):
             Colors are RGB or RGBA in linear space.
         surface_imperfections: Whether to add surface imperfections, or a
             mapping of imperfection settings.
+        color_sampling: How a colour range is drawn. ``"channel"`` (default)
+            samples every component on its own, so a grey-to-grey range also
+            gives tinted colours; ``"segment"`` samples one point on the line
+            between the two end colours, keeping their hue.
+        wear: Optional mapping of wear settings (dust, edge wear, scratches)
+            layered over the sampled colour and roughness; see
+            :class:`TexturedMaterialConfig`. ``None`` (default) adds none.
 
     Example:
         material_config = PrincipledMaterialConfig(
@@ -1407,6 +1680,8 @@ class PrincipledMaterialConfig(BaseConfig):
     preset: str | None = None
     parameters: dict[str, Any] = dataclasses.field(default_factory=dict)
     surface_imperfections: bool | dict[str, Any] = False
+    color_sampling: str = "channel"
+    wear: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         """Validate the recipe by building the material it describes.
@@ -1424,6 +1699,7 @@ class PrincipledMaterialConfig(BaseConfig):
                 "surface_imperfections: must be a boolean or a mapping."
             )
         object.__setattr__(self, "parameters", dict(self.parameters))
+        _check_wear(self)
         if isinstance(self.surface_imperfections, Mapping):
             object.__setattr__(
                 self, "surface_imperfections", dict(self.surface_imperfections)
@@ -1439,9 +1715,108 @@ class PrincipledMaterialConfig(BaseConfig):
         return material.PrincipledMaterial(
             self.preset,
             surface_imperfections=self.surface_imperfections,
+            color_sampling=self.color_sampling,
+            wear=self.wear,
             **self.parameters,
         )
 
+
+@dataclasses.dataclass(frozen=True)
+class TexturedMaterialConfig(BaseConfig):
+    """A registered PBR texture set with per-sample tiling and tint.
+
+    A mapping material choice with a ``texture`` key is read as this config;
+    one without it is a Principled recipe.
+
+    Attributes:
+        texture: PBR material group to sample a texture set from, as for a
+            plain group-name choice (e.g. ``"wood/WoodFloor051_1K-PNG"``).
+        uv_scale: Texture-coordinate multiplier, fixed or ``[min, max]``.
+            2 tiles the set twice per UV unit (grain half as large).
+        tint: RGB factor applied to the colour map in linear space, fixed or
+            ``[[r, g, b], [r, g, b]]``. ``None`` leaves the colour map as is.
+        color_sampling: How a tint range is drawn: ``"channel"`` (default) or
+            ``"segment"``, as for Principled recipes.
+        displacement: ``False`` disconnects the set's displacement map, which
+            otherwise displaces real geometry.
+        roughness_scale: Factor on the roughness map (or value), fixed or
+            ``[min, max]``; below 1 makes the set glossier.
+        parameters: Principled inputs set on top of the set, as in a
+            Principled recipe (fixed or ``[min, max]``), e.g. ``coat_weight``
+            or ``specular_ior_level`` (the PBR loader fixes it at 0.333). An
+            input with a map connected loses the map.
+        uv_rotation: Rotation of the texture coordinates in degrees, fixed
+            or ``[min, max]`` (e.g. ``[-180, 180]`` varies the grain
+            direction). ``None`` (default) leaves the set's mapping.
+        uv_offset: Shift of the texture coordinates in tiles: ``true`` draws
+            one in [0, 1) per axis, ``[u, v]`` is fixed and ``[[u, v], [u, v]]``
+            a range. ``None``/``false`` (default) leaves the set's mapping.
+        wear: Optional mapping of wear layers mixed into the colour and
+            roughness after the tint; every value is fixed or ``[min, max]``
+            and lengths are object-space metres. ``dust`` (0-1) with
+            ``dust_color`` (linear RGB), ``dust_roughness``, ``dust_cavity``
+            (weight of corners/creases, from ambient occlusion within
+            ``ao_distance``) and ``dust_up`` (weight of up-facing faces);
+            ``edge_wear`` (0-1) with ``edge_color``, ``edge_roughness`` and
+            ``edge_width`` (Bevel radius; convex edges only); ``scratches``
+            (0-1 added roughness) with ``scratch_scale``; ``grime_scale`` is
+            the dust/edge noise feature size. Cycles only. ``None`` (default)
+            adds none.
+        normal_scale: Factor on the set's normal-map strength, fixed or
+            ``[min, max]`` (e.g. 0.2 keeps a fine weave from breaking into
+            specks). ``None`` (default) leaves the set's strength.
+
+    Example:
+        material_config = TexturedMaterialConfig(
+            "wood", uv_scale=(1.5, 2.5), tint=((0.9, 0.8, 0.7), (1.0, 0.9, 0.8))
+        )
+    """
+
+    texture: str
+    uv_scale: Any = 1.0
+    tint: Any = None
+    color_sampling: str = "channel"
+    displacement: bool = True
+    roughness_scale: Any = 1.0
+    parameters: dict[str, Any] = dataclasses.field(default_factory=dict)
+    uv_rotation: Any = None
+    uv_offset: Any = None
+    wear: dict[str, Any] | None = None
+    normal_scale: Any = None
+
+    def __post_init__(self) -> None:
+        """Validate the settings by building the material they describe.
+
+        Raises:
+            TypeError: If displacement is not a boolean or parameters is not a
+                mapping.
+            ValueError: If the texture group, uv_scale, tint, color_sampling,
+                roughness_scale or a parameter is invalid.
+        """
+        if not isinstance(self.parameters, Mapping):
+            raise TypeError("parameters: must be a mapping.")
+        object.__setattr__(self, "parameters", dict(self.parameters))
+        _check_wear(self)
+        self.to_textured_material()
+
+    def to_textured_material(self) -> material.TexturedMaterial:
+        """Return the textured material described by this config."""
+        return material.TexturedMaterial(
+            self.texture,
+            uv_scale=self.uv_scale,
+            tint=self.tint,
+            color_sampling=self.color_sampling,
+            displacement=self.displacement,
+            roughness_scale=self.roughness_scale,
+            parameters=self.parameters,
+            uv_rotation=self.uv_rotation,
+            uv_offset=self.uv_offset,
+            wear=self.wear,
+            normal_scale=self.normal_scale,
+        )
+
+
+MaterialChoiceConfig = str | PrincipledMaterialConfig | TexturedMaterialConfig
 
 @dataclasses.dataclass(frozen=True)
 class MaterialRandomizerConfig(BaseConfig):
@@ -1458,9 +1833,10 @@ class MaterialRandomizerConfig(BaseConfig):
         target_groups: Model groups whose models receive materials.
         groups: Material groups to sample registered PBR materials from.
         names: Names of registered PBR materials to sample from.
-        materials: Explicit material choices: PBR material group names or
-            procedural Principled recipes. Cannot be combined with groups or
-            names.
+        materials: Explicit material choices: PBR material group names,
+            procedural Principled recipes, or textured choices (a mapping with
+            a ``texture`` key, see :class:`TexturedMaterialConfig`). Cannot be
+            combined with groups or names.
         material_slots: ``"all"`` samples every material slot independently;
             a mapping assigns separate choices to slot names or zero-based
             slot indices. Requires mode ``"slots"`` or no mode.
@@ -1481,9 +1857,9 @@ class MaterialRandomizerConfig(BaseConfig):
     target_groups: tuple[str, ...] | None = None
     groups: tuple[str, ...] | None = None
     names: tuple[str, ...] | None = None
-    materials: tuple[str | PrincipledMaterialConfig, ...] | None = None
+    materials: tuple[MaterialChoiceConfig, ...] | None = None
     material_slots: (
-        str | dict[str | int, tuple[str | PrincipledMaterialConfig, ...]] | None
+        str | dict[str | int, tuple[MaterialChoiceConfig, ...]] | None
     ) = None
     mode: str | None = None
     seed: int | None = None
@@ -1546,13 +1922,14 @@ class MaterialRandomizerConfig(BaseConfig):
     @staticmethod
     def _as_material_choices(
         name: str, choices: Any
-    ) -> tuple[str | PrincipledMaterialConfig, ...]:
+    ) -> tuple[MaterialChoiceConfig, ...]:
         """Validate material choices and coerce recipes into configs.
 
         Args:
             name: Field name, used in error messages.
-            choices: Non-empty sequence of PBR group names and Principled
-                recipe mappings or configs.
+            choices: Non-empty sequence of PBR group names, Principled recipe
+                mappings or configs, and textured choices (mappings with a
+                ``texture`` key, or TexturedMaterialConfig).
 
         Returns:
             The choices as a tuple.
@@ -1573,6 +1950,14 @@ class MaterialRandomizerConfig(BaseConfig):
         for index, choice in enumerate(choices):
             if isinstance(choice, str) and choice.strip():
                 result.append(choice)
+            elif isinstance(choice, TexturedMaterialConfig) or (
+                isinstance(choice, Mapping) and "texture" in choice
+            ):
+                result.append(
+                    build_config(
+                        f"{name}[{index}]", TexturedMaterialConfig, choice
+                    )
+                )
             elif isinstance(choice, (Mapping, PrincipledMaterialConfig)):
                 result.append(
                     build_config(
@@ -1581,8 +1966,8 @@ class MaterialRandomizerConfig(BaseConfig):
                 )
             else:
                 raise TypeError(
-                    f"{name}[{index}]: must be a material group name or a "
-                    f"Principled recipe, got {choice!r}."
+                    f"{name}[{index}]: must be a material group name, a "
+                    f"Principled recipe or a textured choice, got {choice!r}."
                 )
         return tuple(result)
 
@@ -1835,6 +2220,10 @@ class VolumeSamplerConfig(BaseConfig):
         volume_center: Center of the box in meters.
         inplane_rot_min: Smallest rotation about the viewing axis in degrees.
         inplane_rot_max: Largest rotation about the viewing axis in degrees.
+        up_hint: World direction that points up in the image before the
+            in-plane rotation, such as ``[0, 1, 0]``. Keeps the yaw of
+            top-down views well defined. ``None`` derives the yaw from the
+            viewing direction alone, which is arbitrary for top-down views.
 
     Example:
         volume_config = VolumeSamplerConfig(distance_range=(0.5, 1.0))
@@ -1846,6 +2235,7 @@ class VolumeSamplerConfig(BaseConfig):
     volume_center: tuple[float, float, float] | None = None
     inplane_rot_min: float = -60.0
     inplane_rot_max: float = 60.0
+    up_hint: tuple[float, float, float] | None = None
 
     def __post_init__(self) -> None:
         """Validate the volume parameters.
@@ -1882,6 +2272,12 @@ class VolumeSamplerConfig(BaseConfig):
         _check_ordered(
             "inplane_rot", self.inplane_rot_min, self.inplane_rot_max
         )
+        if self.up_hint is not None:
+            up = as_vector3(self.up_hint, "up_hint")
+            if not np.linalg.norm(up) > 0:
+                raise ValueError("up_hint: must not be the zero vector.")
+            object.__setattr__(self, "up_hint", tuple(up.tolist()))
+
 
 
 POSE_SAMPLER_CONFIGS = {

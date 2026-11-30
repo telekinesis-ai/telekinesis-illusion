@@ -1,0 +1,434 @@
+# Gearwheel bin picking: three gearwheel types dropped into plastic bins.
+
+# DatasetConfig
+dataset:
+  name: gearwheel_bin_picking_0.4.0_v1
+  num_images: 5
+  output_directory: output
+  shard:
+    size: 100
+    name_template: "shard_{date}_{uuid}"
+  writer:
+    image_format: JPEG
+    jpg_quality: 98
+    max_size_gb: 50
+    dataset_format: null
+    split_ratios: [0.7, 0.2, 0.1]
+    split_seed: 42
+    stratify: true
+    coco:
+      description: "Gearwheel bin picking sim-to-real with telekinesis-illusion."
+      url: "https://github.com/telekinesis-ai"
+      version: "1.0.0"
+      year: 2026
+      contributor: "Telekinesis AI"
+      licenses:
+        - id: 1
+          name: "Project asset license"
+          url: ""
+
+# RenderConfig
+renderer:
+  device: CUDA
+  samples: 128
+  noise_threshold: 0.01
+  view_transform: Filmic
+  look: "Medium High Contrast"
+  exposure:
+    - -0.8
+    - 0.4
+  background_strength:
+    - 0.4
+    - 0.65
+  background_rotation:
+    - -180
+    - 180
+  denoiser: OPENIMAGEDENOISE
+  color_output: display
+
+# CameraConfig — calibrated RealSense intrinsics
+camera:
+  image_width: 848
+  image_height: 480
+  clip_start: 0.03
+  clip_end: 100.0
+  intrinsics:
+    - 435.46856689453125
+    - 434.5237731933594
+    - 420.7252502441406
+    - 244.55136108398438
+
+# PhysicsConfig
+physics:
+  active: true
+  min_simulation_time_range: [0.5, 0.8]
+  max_simulation_time_range: [1.5, 2.5]
+  check_model_interval: 0.5
+  model_stopped_location_threshold: 0.01
+  model_stopped_rotation_threshold: 1.0
+  substeps_per_frame: 8
+  solver_iters: 10
+  verbose: false
+  use_volume_com: false
+
+# ModelConfig per entry. Model paths are relative to asset_directory.
+models:
+  # --- Parts (gearwheels) ---
+  - model_name: gearwheel_1
+    model_path: models/parts/mechanical_parts/gearwheels/gearwheel_1.glb
+    groups: [part]
+    category_name: gearwheel
+    category_id: 1
+    active_in_simulation: true
+    collision_shape: CONVEX_HULL
+    shading: AUTO_SMOOTH
+
+  - model_name: gearwheel_2
+    model_path: models/parts/mechanical_parts/gearwheels/gearwheel_2.glb
+    groups: [part]
+    category_name: gearwheel
+    category_id: 1
+    active_in_simulation: true
+    collision_shape: CONVEX_HULL
+    shading: AUTO_SMOOTH
+
+  - model_name: gearwheel_3
+    model_path: models/parts/mechanical_parts/gearwheels/gearwheel_3.glb
+    groups: [part]
+    category_name: gearwheel
+    category_id: 1
+    active_in_simulation: true
+    collision_shape: CONVEX_HULL
+    shading: AUTO_SMOOTH
+
+  # --- Containers: plastic bins ---
+  - model_name: plastic_bin_2
+    model_path: models/environment/bins/plastic_bin_2.glb
+    groups: [container]
+    category_name: distractor
+    collision_shape: MESH
+
+  - model_name: plastic_bin_3
+    model_path: models/environment/bins/plastic_bin_3.glb
+    groups: [container]
+    category_name: distractor
+    collision_shape: MESH
+
+  # --- Distractors ---
+  - model_name: pipe_1
+    model_path: models/parts/mechanical_parts/pipes/pipe_1.glb
+    groups: [distractor]
+    category_name: pipe
+    category_id: 2
+    active_in_simulation: true
+    collision_shape: CONVEX_HULL
+    shading: AUTO_SMOOTH
+
+  - model_name: pipe_fixture_1
+    model_path: models/parts/mechanical_parts/pipes/pipe_fixture_1.glb
+    groups: [distractor]
+    category_name: pipe_fixture
+    category_id: 3
+    active_in_simulation: true
+    collision_shape: CONVEX_HULL
+    shading: AUTO_SMOOTH
+
+  - model_name: pipe_fixture_2
+    model_path: models/parts/mechanical_parts/pipes/pipe_fixture_2.glb
+    groups: [distractor]
+    category_name: pipe_fixture
+    category_id: 3
+    active_in_simulation: true
+    collision_shape: CONVEX_HULL
+    shading: AUTO_SMOOTH
+
+  - model_name: heavy_duty_wheel
+    model_path: models/parts/mechanical_parts/wheels/heavy_duty_wheel.glb
+    groups: [distractor]
+    category_name: wheel
+    category_id: 4
+    active_in_simulation: true
+    collision_shape: CONVEX_HULL
+    shading: AUTO_SMOOTH
+
+  # --- Environment ---
+  # Robotiq Hand-E, modeled in camera coordinates.
+  - model_name: gripper
+    model_path: models/environment/gripper/gripper_hande.glb
+    groups: [environment, camera_mount]
+    category_name: distractor
+    collision_shape: BOX
+    material_preprocessing: preserve
+    preprocess_model: false
+
+lights:
+  - light_name: key
+    light_type: AREA
+  - light_name: fill
+    light_type: AREA
+
+# PoseSamplingConfig
+pose_sampling:
+  strategy: random
+  min_height: 0.03
+  max_height: 0.12
+  face_sample_range: [0.2, 0.8]
+
+randomizers:
+  instance:
+    part:
+      counts:
+        gearwheel_1: [0, 8]
+        gearwheel_2: [0, 8]
+        gearwheel_3: [0, 8]
+      min_num_total_models: 1
+      max_num_total_models: 20
+    container:
+      counts:
+        plastic_bin_2: [0, 1]
+        plastic_bin_3: [0, 1]
+      min_num_total_models: 1
+      max_num_total_models: 1
+    distractor:
+      counts:
+        pipe_1: [0, 2]
+        pipe_fixture_1: [0, 2]
+        pipe_fixture_2: [0, 2]
+        heavy_duty_wheel: [0, 2]
+      min_num_total_models: 0
+      max_num_total_models: 5
+    environment:
+      counts:
+        gripper: [1, 1]
+      min_num_total_models: 1
+      max_num_total_models: 1
+
+  # ModelPoseRandomizerConfig
+  model_pose:
+    sample_on_surface: null
+
+  material:
+    gearwheels:
+      target_models:
+        - gearwheel_1
+        - gearwheel_2
+        - gearwheel_3
+      seed: 101
+      groups: [metal]
+
+    mechanical_distractors:
+      target_models:
+        - pipe_1
+        - pipe_fixture_1
+        - pipe_fixture_2
+        - heavy_duty_wheel
+      seed: 102
+      groups: [metal]
+
+    bins:
+      target_models:
+        - plastic_bin_2
+        - plastic_bin_3
+      seed: 111
+      mode: model
+      materials:
+        - preset: plastic
+          color_sampling: segment
+          surface_imperfections:
+            enabled: true
+            directory: surface_imperfections
+            roughness_strength: [0.25, 0.5]
+            bump_strength: [0.04, 0.12]
+            bump_distance: 0.00005
+            scale: [1.5, 4.0]
+          wear:
+            dust: [0.3, 0.6]
+            dust_color:
+              - [0.2, 0.2, 0.22]
+              - [0.3, 0.3, 0.32]
+            dust_roughness: 0.85
+            dust_cavity: 0.8
+            dust_up: 0.0
+            ao_distance: 0.015
+            grime_scale: [0.01, 0.03]
+            edge_wear: [0.3, 0.55]
+            edge_color:
+              - [0.3, 0.35, 0.4]
+              - [0.45, 0.5, 0.55]
+            edge_roughness: 0.5
+            edge_width: 0.004
+            scratches: [0.15, 0.35]
+            scratch_scale: 0.003
+          parameters:
+            base_color:
+              - [0.15, 0.15, 0.18, 1.0]
+              - [0.35, 0.35, 0.4, 1.0]
+            roughness: [0.2, 0.5]
+            specular_ior_level: 0.5
+            coat_weight: [0.1, 0.4]
+            coat_roughness: [0.05, 0.15]
+        - preset: plastic
+          color_sampling: segment
+          surface_imperfections:
+            enabled: true
+            directory: surface_imperfections
+            roughness_strength: [0.25, 0.45]
+            bump_strength: [0.05, 0.1]
+            bump_distance: 0.00005
+            scale: [2.0, 5.0]
+          wear:
+            dust: [0.25, 0.5]
+            dust_color:
+              - [0.18, 0.19, 0.2]
+              - [0.28, 0.28, 0.3]
+            dust_roughness: 0.85
+            dust_cavity: 0.8
+            dust_up: 0.0
+            ao_distance: 0.015
+            grime_scale: [0.01, 0.025]
+            edge_wear: [0.35, 0.6]
+            edge_color:
+              - [0.25, 0.3, 0.38]
+              - [0.4, 0.45, 0.52]
+            edge_roughness: 0.5
+            edge_width: 0.004
+            scratches: [0.2, 0.4]
+            scratch_scale: 0.003
+          parameters:
+            base_color:
+              - [0.02, 0.04, 0.08, 1.0]
+              - [0.08, 0.1, 0.15, 1.0]
+            roughness: [0.15, 0.4]
+            specular_ior_level: 0.5
+
+    # Slots: 0 gripper body, 1 fingers, fingertips and trim.
+    gripper:
+      target_models:
+        - gripper
+      seed: 108
+      material_slots:
+        0:
+          - texture: plastic
+            uv_scale: 1.0
+            displacement: false
+        1:
+          - preset: metal
+            color_sampling: segment
+            parameters:
+              base_color:
+                - [0.55, 0.55, 0.57, 1.0]
+                - [0.75, 0.75, 0.77, 1.0]
+              roughness: [0.3, 0.45]
+          - preset: metal
+            color_sampling: segment
+            parameters:
+              base_color:
+                - [0.7, 0.7, 0.72, 1.0]
+                - [0.95, 0.95, 0.96, 1.0]
+              roughness: [0.4, 0.75]
+          - preset: plastic
+            color_sampling: segment
+            parameters:
+              base_color:
+                - [0.55, 0.55, 0.57, 1.0]
+                - [0.85, 0.85, 0.86, 1.0]
+              roughness: [0.35, 0.6]
+
+  background:
+    groups: [indoor/industrial, indoor/misc]
+
+  light:
+    key:
+      properties:
+        power: { min: 71.25, max: 118.75 }
+        color: { min: [1.0, 0.82, 0.62], max: [1.0, 0.95, 0.85] }
+        shape: [RECTANGLE]
+        size: { min: 0.3, max: 0.5 }
+        size_y: { min: 0.03, max: 0.06 }
+    fill:
+      properties:
+        power: { min: 22.5, max: 37.5 }
+        color: { min: [1.0, 0.82, 0.62], max: [1.0, 0.95, 0.85] }
+        shape: [RECTANGLE]
+        size: { min: 0.3, max: 0.5 }
+        size_y: { min: 0.03, max: 0.06 }
+
+  light_pose:
+    key:
+      sampler: shell_sampler
+      min_distance: 0.05
+      max_tries: 100
+      params:
+        center: [plastic_bin_]
+        radius_min: 0.8
+        radius_max: 2.32
+        elevation_min: 32.5
+        elevation_max: 89.0
+        azimuth_min: 20.0
+        azimuth_max: 140.0
+    fill:
+      sampler: shell_sampler
+      min_distance: 0.05
+      max_tries: 100
+      params:
+        center: [plastic_bin_]
+        radius_min: 0.8
+        radius_max: 2.61
+        elevation_min: 15.0
+        elevation_max: 80.0
+
+  camera_pose:
+    sampler: volume_sampler
+    number_of_views: 1
+    params:
+      point_of_interst: [0.08, -0.0139, -0.04]
+      volume_center: [0.08, -0.0139, -0.04]
+      volume_size: [0.06, 0.06, 0.15]
+      distance_range: [0.35, 0.65]
+      inplane_rot_min: 60.0
+      inplane_rot_max: 120.0
+      up_hint: [0.0, 1.0, 0.0]
+
+sensor:
+  saturation:
+    - 0.9
+    - 1.15
+  contrast:
+    - 0.85
+    - 1.05
+  gamma:
+    - 0.95
+    - 1.05
+  shot_noise:
+    - 0.05
+    - 0.1
+  read_noise:
+    - 1.5
+    - 2.2
+  chroma_noise:
+    - 0.2
+    - 0.35
+  sharpen_amount:
+    - 0.3
+    - 0.6
+  sharpen_sigma:
+    - 0.5
+    - 0.9
+  blur_sigma:
+    - 0.2
+    - 0.5
+  vignetting:
+    - 0.02
+    - 0.04
+  white_balance:
+    - 0.98
+    - 1.02
+  jpeg_quality:
+    - 80
+    - 92
+  noise_blur:
+    - 0.8
+    - 1.2
+  noise_blur_mix:
+    - 0.25
+    - 0.45

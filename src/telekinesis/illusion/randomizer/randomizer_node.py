@@ -272,10 +272,10 @@ class ModelPoseRandomizer(RandomizerNode):
             set(models_to_check_collisions) - set(models_to_sample)
         )
 
-        # Collision checks require mesh wrappers.
+        # Collision checks use each model's collision mesh.
         if current_models_to_check_collisions:
             current_models_to_check_collisions = [
-                model.get_mesh_object()
+                model.get_collision_mesh_object()
                 for model in current_models_to_check_collisions
             ]
 
@@ -312,14 +312,17 @@ class ModelPoseRandomizer(RandomizerNode):
                 # Put the next model at the sampled point in space.
                 sample_pose_func(model)
 
-                # Remove the BVH cache because the model moved.
-                if model.get_name() in bvh_cache:
-                    del bvh_cache[model.get_name()]
+                collision_obj = model.get_collision_mesh_object()
 
-                mesh_obj = model.get_mesh_object()
+                # Remove the BVH cache because the model moved.
+                if collision_obj.get_name() in bvh_cache:
+                    del bvh_cache[collision_obj.get_name()]
 
                 no_collision = CollisionUtility.check_intersections(
-                    mesh_obj, bvh_cache, current_models_to_check_collisions, []
+                    collision_obj,
+                    bvh_cache,
+                    current_models_to_check_collisions,
+                    [],
                 )
 
                 # If no collision then keep the position
@@ -329,7 +332,7 @@ class ModelPoseRandomizer(RandomizerNode):
 
             # After placing a model, check collisions with it.
             if no_collision:
-                current_models_to_check_collisions.append(mesh_obj)
+                current_models_to_check_collisions.append(collision_obj)
 
             if no_collision:
                 logger.info(
@@ -423,6 +426,8 @@ class ModelPoseRandomizer(RandomizerNode):
         bvh_cache: Dict[str, mathutils.bvhtree.BVHTree] = {}
 
         placed_models: List[MeshObject] = []
+        # Collision meshes of placed_models, used for the intersection checks.
+        placed_collision_objects: List[MeshObject] = []
 
         for model in models_to_sample:
             logger.info(f"Trying to put {model.get_name()}")
@@ -431,15 +436,16 @@ class ModelPoseRandomizer(RandomizerNode):
 
             for i in range(max_tries):
                 sample_pose_func(model)
-                # Remove bvh cache, as model has changed
-                if model.get_name() in bvh_cache:
-                    del bvh_cache[model.get_name()]
-
                 mesh_obj = model.get_mesh_object()
+                collision_obj = model.get_collision_mesh_object()
                 surface_obj = surface_model.get_mesh_object()
 
+                # Remove bvh cache, as model has changed
+                if collision_obj.get_name() in bvh_cache:
+                    del bvh_cache[collision_obj.get_name()]
+
                 no_collision = CollisionUtility.check_intersections(
-                    mesh_obj, bvh_cache, placed_models, []
+                    collision_obj, bvh_cache, placed_collision_objects, []
                 )
 
                 if not no_collision:
@@ -447,8 +453,8 @@ class ModelPoseRandomizer(RandomizerNode):
                     continue
 
                 # Remove bvh cache, as model has changed
-                if model.get_name() in bvh_cache:
-                    del bvh_cache[model.get_name()]
+                if collision_obj.get_name() in bvh_cache:
+                    del bvh_cache[collision_obj.get_name()]
 
                 # Select the current object
                 bpy.ops.object.select_all(action="DESELECT")
@@ -522,7 +528,7 @@ class ModelPoseRandomizer(RandomizerNode):
                     continue
 
                 no_collision = CollisionUtility.check_intersections(
-                    mesh_obj, bvh_cache, placed_models, []
+                    collision_obj, bvh_cache, placed_collision_objects, []
                 )
 
                 if not no_collision:
@@ -530,6 +536,7 @@ class ModelPoseRandomizer(RandomizerNode):
                     continue
 
                 placed_models.append(mesh_obj)
+                placed_collision_objects.append(collision_obj)
                 placed_successfully = True
                 break
 
@@ -822,14 +829,18 @@ class MaterialRandomizer(RandomizerNode):
         """Turn configured choices into material pool choices.
 
         Args:
-            choices: PBR group names and Principled recipe configs.
+            choices: PBR group names, Principled recipe configs and textured
+                material configs.
 
         Returns:
-            The group names unchanged and each recipe as a PrincipledMaterial.
+            The group names unchanged, each textured config as a
+            TexturedMaterial and each recipe as a PrincipledMaterial.
         """
         return [
             choice
             if isinstance(choice, str)
+            else choice.to_textured_material()
+            if isinstance(choice, config.TexturedMaterialConfig)
             else choice.to_principled_material()
             for choice in choices
         ]
@@ -1105,3 +1116,39 @@ class CameraPoseRandomizer(RandomizerNode):
             camera.set_camera_pose(
                 location=location, rotation=rotation_matrix, frame=frame
             )
+
+
+class CameraMountRandomizer(RandomizerNode):
+    """Attach visible props to the camera, like hardware on a wrist camera.
+
+    Each mounted model's import transform is read as an offset in camera
+    space (Blender cameras look along -Z with +Y up), so the prop stays at
+    the same place in every view, e.g. a gripper at the bottom of the image.
+    Mounted props are excluded from physics.
+    """
+
+    def __init__(self, model_names: Sequence[str]) -> None:
+        """
+        Args:
+            model_names: Names of the models to mount on the camera.
+        """
+        self._model_names = tuple(model_names)
+        self._offsets: dict[str, mathutils.Matrix] = {}
+
+    def randomize(self, environment: Environment) -> None:
+        camera = bpy.context.scene.camera
+        if camera is None:
+            raise RuntimeError("No camera to mount models on.")
+        models = environment.get_models()
+        for instance_name in environment.get_visible_model_names():
+            if not instance_name.startswith(self._model_names):
+                continue
+            model = models[instance_name]
+            blender_obj = model.get_mesh_object().blender_obj
+            offset = self._offsets.setdefault(
+                blender_obj.name, blender_obj.matrix_basis.copy()
+            )
+            model.disable_rigid_body()
+            blender_obj.parent = camera
+            blender_obj.matrix_parent_inverse = mathutils.Matrix.Identity(4)
+            blender_obj.matrix_basis = offset
