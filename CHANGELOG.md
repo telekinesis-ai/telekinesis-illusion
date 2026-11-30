@@ -34,7 +34,7 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 - Adding and removing rigid bodies no longer updates the view layer before and
   after each operation, which saves about 0.2 s per scene.
 - `examples/generate_synthetic_data_with_bin_picking_worker.py` defaults to
-  `configs/bin_picking_0.3.3_v2.yaml`, the production-parts eurobox scene,
+  `configs/connector_bin_picking_0.3.3_v2.yaml`, the production-parts eurobox scene,
   instead of `configs/bin_picking_example.yaml`; the README and the
   development guide reference it too. It merges shards without exporting
   (`dataset_format: null`) to `output/bin_picking_0.3.3_v2/`. Pass
