@@ -116,10 +116,10 @@ config alongside real captures from the same camera setup:
 
 | Real | Synthetic |
 |:----:|:---------:|
-| ![real 1](images/real_000001.webp) | ![synth 1](images/synth_000001.webp) |
-| ![real 2](images/real_000002.webp) | ![synth 2](images/synth_000002.webp) |
-| ![real 3](images/real_000003.webp) | ![synth 3](images/synth_000003.webp) |
-| ![real 4](images/real_000004.webp) | ![synth 4](images/synth_000004.webp) |
+| ![real 1](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000001.webp) | ![synth 1](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/synth_000001.webp) |
+| ![real 2](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000002.webp) | ![synth 2](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/synth_000002.webp) |
+| ![real 3](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000003.webp) | ![synth 3](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/synth_000003.webp) |
+| ![real 4](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000004.webp) | ![synth 4](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/synth_000004.webp) |
 
 For another asset tree, pass `asset_dir` to `Environment`, or set
 `dataset.asset_directory` in the worker YAML. Relative YAML asset paths
