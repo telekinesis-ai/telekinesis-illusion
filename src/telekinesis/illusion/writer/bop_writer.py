@@ -74,6 +74,34 @@ def compute_scene_gt_entry(
     }
 
 
+def compute_scene_gt_info_entry(
+    mask: np.ndarray,
+    mask_visib: np.ndarray,
+) -> Dict[str, Any]:
+    """Build one ``scene_gt_info.json`` entry from full and visible masks.
+
+    Returns a dict with ``bbox_visib`` (``[x, y, w, h]``),
+    ``px_count_visib`` and ``visib_fract``.
+    """
+    px_all = int(mask.sum())
+    px_visib = int(mask_visib.sum())
+    visib_fract = float(px_visib / px_all) if px_all > 0 else 0.0
+
+    ys, xs = np.where(mask_visib)
+    if len(xs) > 0:
+        x_min, x_max = int(xs.min()), int(xs.max())
+        y_min, y_max = int(ys.min()), int(ys.max())
+        bbox = [x_min, y_min, x_max - x_min + 1, y_max - y_min + 1]
+    else:
+        bbox = [0, 0, 0, 0]
+
+    return {
+        "bbox_visib": bbox,
+        "px_count_visib": px_visib,
+        "visib_fract": visib_fract,
+    }
+
+
 def compute_scene_camera_entry(
     camera_K: np.ndarray,
     cam_matrix_world: np.ndarray,

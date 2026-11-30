@@ -3,7 +3,7 @@
 # DatasetConfig
 dataset:
   name: connector_bin_picking_0.4.0_v2
-  num_images: 10
+  num_images: 20
   output_directory: output
   shard:
     size: 5

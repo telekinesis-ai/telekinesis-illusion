@@ -16,6 +16,7 @@ Output layout::
         ├── mask/…
         ├── mask_visib/…
         ├── scene_gt.json
+        ├── scene_gt_info.json
         └── scene_camera.json
 
 Usage::
@@ -134,6 +135,10 @@ class BopShardMerger:
 
             for chunk_dir in chunks:
                 gt = _load_json(chunk_dir / "scene_gt.json", keys_to_int=True)
+                gt_info = {}
+                gt_info_path = chunk_dir / "scene_gt_info.json"
+                if gt_info_path.exists():
+                    gt_info = _load_json(gt_info_path, keys_to_int=True)
                 cam = {}
                 cam_path = chunk_dir / "scene_camera.json"
                 if cam_path.exists():
@@ -193,6 +198,14 @@ class BopShardMerger:
 
                     _save_bop_json(gt_json_path, out_gt)
                     _save_bop_json(cam_json_path, out_cam)
+
+                    if old_fid in gt_info:
+                        gt_info_json_path = out_chunk_dir / "scene_gt_info.json"
+                        out_gt_info = {}
+                        if gt_info_json_path.exists():
+                            out_gt_info = _load_json(gt_info_json_path, keys_to_int=True)
+                        out_gt_info[out_frame_id] = gt_info[old_fid]
+                        _save_bop_json(gt_info_json_path, out_gt_info)
 
                     global_frame += 1
                     shard_frames += 1

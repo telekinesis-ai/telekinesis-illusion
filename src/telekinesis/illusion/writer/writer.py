@@ -20,6 +20,7 @@ from telekinesis.illusion.writer.bop_writer import (
     ANNOTATION_SCALES,
     compute_scene_camera_entry,
     compute_scene_gt_entry,
+    compute_scene_gt_info_entry,
     load_bop_json,
     save_bop_json,
     save_depth_uint16,
@@ -319,6 +320,7 @@ class BopWriter(Writer):
             ├── mask/{frame_id:06d}_{gt_id:06d}.png
             ├── mask_visib/{frame_id:06d}_{gt_id:06d}.png
             ├── scene_gt.json
+            ├── scene_gt_info.json
             └── scene_camera.json
 
     Object poses (``cam_R_m2c``, ``cam_t_m2c``) are derived from camera and
@@ -381,6 +383,7 @@ class BopWriter(Writer):
         self._current_chunk_id: int = 0
         self._current_frame_in_chunk: int = 0
         self._chunk_gt: Dict[int, list] = {}
+        self._chunk_gt_info: Dict[int, list] = {}
         self._chunk_camera: Dict[int, dict] = {}
         self._camera_json_written: bool = False
 
@@ -396,6 +399,7 @@ class BopWriter(Writer):
     def _discover_existing_state(self) -> None:
         """Scan the output dir for existing BOP chunks to support appending."""
         self._chunk_gt = {}
+        self._chunk_gt_info = {}
         self._chunk_camera = {}
         self._current_chunk_id = 0
         self._current_frame_in_chunk = 0
@@ -435,6 +439,11 @@ class BopWriter(Writer):
             self._current_chunk_id = last_chunk_id
             self._current_frame_in_chunk = next_frame
             self._chunk_gt = chunk_gt
+            gt_info_path = last_chunk_dir / "scene_gt_info.json"
+            if gt_info_path.exists():
+                self._chunk_gt_info = load_bop_json(
+                    str(gt_info_path), keys_to_int=True
+                )
             cam_path = last_chunk_dir / "scene_camera.json"
             if cam_path.exists():
                 self._chunk_camera = load_bop_json(
@@ -523,6 +532,7 @@ class BopWriter(Writer):
             object_poses = capture.get("object_poses", {})
 
             frame_gt: list = []
+            frame_gt_info: list = []
             gt_index = 0
             for obj_name, obj_info in object_poses.items():
                 obj_mw = np.asarray(obj_info["matrix_world"])
@@ -546,10 +556,17 @@ class BopWriter(Writer):
                     mask_name = f"{fid:06d}_{gt_index:06d}.png"
                     save_mask(str(chunk_dir / "mask" / mask_name), mask)
                     save_mask(str(chunk_dir / "mask_visib" / mask_name), mask)
+                    frame_gt_info.append(compute_scene_gt_info_entry(mask, mask))
+                else:
+                    frame_gt_info.append(compute_scene_gt_info_entry(
+                        np.zeros_like(segmap, dtype=np.uint8),
+                        np.zeros_like(segmap, dtype=np.uint8),
+                    ))
 
                 gt_index += 1
 
             self._chunk_gt[fid] = frame_gt
+            self._chunk_gt_info[fid] = frame_gt_info
             self._chunk_camera[fid] = compute_scene_camera_entry(
                 capture["camera_K"],
                 cam_mw,
@@ -566,6 +583,7 @@ class BopWriter(Writer):
                 self._current_chunk_id += 1
                 self._current_frame_in_chunk = 0
                 self._chunk_gt = {}
+                self._chunk_gt_info = {}
                 self._chunk_camera = {}
             else:
                 self._current_frame_in_chunk += 1
@@ -582,8 +600,9 @@ class BopWriter(Writer):
         return frames_written
 
     def _flush_chunk(self, chunk_dir: Path) -> None:
-        """Write ``scene_gt.json`` and ``scene_camera.json`` for the chunk."""
+        """Write ``scene_gt.json``, ``scene_gt_info.json`` and ``scene_camera.json``."""
         save_bop_json(str(chunk_dir / "scene_gt.json"), self._chunk_gt)
+        save_bop_json(str(chunk_dir / "scene_gt_info.json"), self._chunk_gt_info)
         save_bop_json(
             str(chunk_dir / "scene_camera.json"), self._chunk_camera
         )
