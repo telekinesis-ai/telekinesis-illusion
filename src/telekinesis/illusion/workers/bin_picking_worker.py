@@ -50,7 +50,7 @@ from telekinesis.illusion.randomizer.randomizer_node import (
     STAGE_APPEARANCE,
     STAGE_CAMERA,
 )
-from telekinesis.illusion.writer.writer import CocoWriter
+from telekinesis.illusion.writer.writer import BopWriter, CocoWriter
 from telekinesis.illusion.utils.assets import (
     resolve_asset_dir,
     resolve_asset_path,
@@ -190,22 +190,47 @@ class BinPickingWorker:
         # nearest-neighbor interpolation for IDs, and derive masks/boxes
         # from the remapped instance maps.
         self._output_base = None
-        coco_info = self._dataset_config.writer.coco.to_dict()
-        coco_licenses = coco_info.pop("licenses")
-        self._writer = CocoWriter(
-            create_output_dir_on_init=False,
-            info=coco_info,
-            licenses=coco_licenses,
-            supercategory_map=supercategory_map,
-            color_file_format=self._dataset_config.writer.image_format,
-            jpg_quality=self._dataset_config.writer.jpg_quality,
-            color_transform=sensor.make_color_transform(
-                self._sensor_config,
-                linear=self._render_config.color_output == "linear",
-            ),
-            metadata_provider=self._scene_provenance,
-            include_camera_metadata=True,
+        color_transform = sensor.make_color_transform(
+            self._sensor_config,
+            linear=self._render_config.color_output == "linear",
         )
+
+        if self._dataset_config.writer.dataset_format == "bop":
+            # BOP requires depth — enable it automatically so the user
+            # only needs to set dataset_format: bop.
+            if not self._render_config.depth:
+                logger.info(
+                    "BOP format selected: enabling depth rendering."
+                )
+                self._render_config = self._render_config.replace(
+                    depth=True
+                )
+            bop_cfg = self._dataset_config.writer.bop
+            self._writer = BopWriter(
+                create_output_dir_on_init=False,
+                depth_scale=bop_cfg.depth_scale,
+                annotation_unit=bop_cfg.annotation_unit,
+                frames_per_chunk=bop_cfg.frames_per_chunk,
+                save_world2cam=bop_cfg.save_world2cam,
+                ignore_dist_thres=bop_cfg.ignore_dist_thres,
+                color_file_format=self._dataset_config.writer.image_format,
+                jpg_quality=self._dataset_config.writer.jpg_quality,
+                color_transform=color_transform,
+            )
+        else:
+            coco_info = self._dataset_config.writer.coco.to_dict()
+            coco_licenses = coco_info.pop("licenses")
+            self._writer = CocoWriter(
+                create_output_dir_on_init=False,
+                info=coco_info,
+                licenses=coco_licenses,
+                supercategory_map=supercategory_map,
+                color_file_format=self._dataset_config.writer.image_format,
+                jpg_quality=self._dataset_config.writer.jpg_quality,
+                color_transform=color_transform,
+                metadata_provider=self._scene_provenance,
+                include_camera_metadata=True,
+            )
 
         # TODO: For RGB-D datasets, enable RenderConfig.depth and reuse
         # blender.postprocessing.add_kinect_azure_noise/add_gaussian_shifts
@@ -1137,10 +1162,32 @@ class BinPickingWorker:
         Merge the generated shards and export them in
         dataset.writer.dataset_format.
 
+        For BOP datasets, shard merging and format conversion are skipped
+        because each shard is already a self-contained BOP scene directory.
+        The BOP viewer is launched directly on the output tree.
+
         Args:
             preview (bool):
                 Whether the preview the merged dataset.
         """
+        dataset_format = self._dataset_config.writer.dataset_format
+
+        if dataset_format == "bop":
+            from telekinesis.illusion.dataset.bop_merger import (
+                BopShardMerger,
+            )
+
+            bop_merger = BopShardMerger(
+                self._output_base,
+                frames_per_chunk=(
+                    self._dataset_config.writer.bop.frames_per_chunk
+                ),
+            )
+            bop_merger.merge()
+            if preview:
+                bop_merger.preview()
+            return
+
         # Deferred: pycocotools (and, via CocoShardMerger.preview(), tkinter)
         # aren't available in every Python environment BinPickingWorker gets
         # constructed in (e.g. Blender's bundled Python) - only needed once
@@ -1151,7 +1198,6 @@ class BinPickingWorker:
         self._merger = CocoShardMerger(str(self._output_base))
         self._merger.merge()
 
-        dataset_format = self._dataset_config.writer.dataset_format
         if dataset_format:
             output_dir = (
                 self._output_base.parent

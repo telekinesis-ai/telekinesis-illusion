@@ -112,14 +112,29 @@ or `--no-preview` to control the viewer.
 
 Synthetic images generated with the
 [`connector_bin_picking_0.4.0_v2.yaml`](configs/connector_bin_picking_0.4.0_v2.yaml)
-config alongside real captures from the same camera setup:
+config. The same config produces COCO or BOP output — switching is a single
+line change (`dataset_format: bop`). The worker automatically enables depth
+rendering and writes the full BOP directory layout (`scene_gt.json`,
+`scene_camera.json`, 16-bit depth PNGs, instance masks) with per-object 6D
+poses.
 
-| Real | Synthetic |
-|:----:|:---------:|
-| ![real 1](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000001.webp) | ![synth 1](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/synth_000001.webp) |
-| ![real 2](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000002.webp) | ![synth 2](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/synth_000002.webp) |
-| ![real 3](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000003.webp) | ![synth 3](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/synth_000003.webp) |
-| ![real 4](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000004.webp) | ![synth 4](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/synth_000004.webp) |
+```yaml
+writer:
+  dataset_format: bop   # was: null (COCO)
+```
+
+| Synthetic | Segmentation | Depth |
+|:---------:|:------------:|:-----:|
+| ![synth 1](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_synth_001.webp) | ![seg 1](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_seg_001.webp) | ![depth 1](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_depth_001.webp) |
+| ![synth 2](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_synth_002.webp) | ![seg 2](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_seg_002.webp) | ![depth 2](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_depth_002.webp) |
+| ![synth 3](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_synth_003.webp) | ![seg 3](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_seg_003.webp) | ![depth 3](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_depth_003.webp) |
+| ![synth 4](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_synth_004.webp) | ![seg 4](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_seg_004.webp) | ![depth 4](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/bop_depth_004.webp) |
+
+Real captures from the same camera setup for reference:
+
+| | | |
+|:---:|:---:|:---:|
+| ![real 1](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000001.webp) | ![real 2](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000002.webp) | ![real 3](https://raw.githubusercontent.com/telekinesis-ai/telekinesis-illusion/main/images/real_000003.webp) |
 
 For another asset tree, pass `asset_dir` to `Environment`, or set
 `dataset.asset_directory` in the worker YAML. Relative YAML asset paths

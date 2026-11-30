@@ -16,6 +16,17 @@ from loguru import logger
 from telekinesis.illusion.blender.labels import LabelIdMapping
 
 from telekinesis.illusion.writer.coco_writer import write_coco_annotations
+from telekinesis.illusion.writer.bop_writer import (
+    ANNOTATION_SCALES,
+    compute_scene_camera_entry,
+    compute_scene_gt_entry,
+    load_bop_json,
+    save_bop_json,
+    save_depth_uint16,
+    save_mask,
+    save_rgb,
+    write_camera_json,
+)
 from telekinesis.illusion.types.render_result import RenderResult
 
 
@@ -293,3 +304,286 @@ class CocoWriter(Writer):
 
         self._has_written_output = True
         return len(data["colors"])
+
+
+class BopWriter(Writer):
+    """Write render results in the BOP (Benchmark for 6D Object Pose) format.
+
+    Produces the standard BOP directory layout::
+
+        output_dir/
+        ├── camera.json
+        └── {chunk_id:06d}/
+            ├── rgb/{frame_id:06d}.{png|jpg}
+            ├── depth/{frame_id:06d}.png          (16-bit uint16)
+            ├── mask/{frame_id:06d}_{gt_id:06d}.png
+            ├── mask_visib/{frame_id:06d}_{gt_id:06d}.png
+            ├── scene_gt.json
+            └── scene_camera.json
+
+    Object poses (``cam_R_m2c``, ``cam_t_m2c``) are derived from camera and
+    object world matrices captured during rendering.  Masks are derived from
+    the instance segmentation maps — the full mask equals the visible mask
+    because occluded-region re-rendering is not performed.
+
+    ``color_transform`` maps each rendered RGB image to the image that is
+    written, such as a camera sensor simulation.  It must not move pixels,
+    because the annotations come from the unchanged instance maps.
+    """
+
+    def __init__(
+        self,
+        create_output_dir_on_init: bool = True,
+        output_dir: str = None,
+        depth_scale: float = 1.0,
+        annotation_unit: str = "mm",
+        frames_per_chunk: int = 1000,
+        save_world2cam: bool = True,
+        ignore_dist_thres: float = 100.0,
+        color_file_format: str = "PNG",
+        jpg_quality: int = 95,
+        color_transform: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+    ) -> None:
+        super().__init__(create_output_dir_on_init, output_dir)
+
+        if not isinstance(color_file_format, str):
+            raise TypeError(
+                "color_file_format must be 'PNG', 'JPG', or 'JPEG'."
+            )
+        color_file_format = color_file_format.upper()
+        if color_file_format == "JPG":
+            color_file_format = "JPEG"
+        if color_file_format not in ("PNG", "JPEG"):
+            raise ValueError(
+                "color_file_format must be 'PNG', 'JPG', or 'JPEG'."
+            )
+        if isinstance(jpg_quality, bool) or not isinstance(jpg_quality, int):
+            raise TypeError("jpg_quality must be an integer from 0 to 100.")
+        if not 0 <= jpg_quality <= 100:
+            raise ValueError("jpg_quality must be an integer from 0 to 100.")
+        if annotation_unit not in ANNOTATION_SCALES:
+            raise ValueError(
+                f"annotation_unit must be one of {sorted(ANNOTATION_SCALES)}, "
+                f"got {annotation_unit!r}."
+            )
+
+        self._depth_scale = float(depth_scale)
+        self._annotation_unit = annotation_unit
+        self._annotation_scale = ANNOTATION_SCALES[annotation_unit]
+        self._frames_per_chunk = frames_per_chunk
+        self._save_world2cam = save_world2cam
+        self._ignore_dist_thres = float(ignore_dist_thres)
+        self._color_file_format = color_file_format
+        self._jpg_quality = jpg_quality
+        self._color_transform = color_transform
+
+        # Chunk state — reset by set_output_dir / _discover_existing_state.
+        self._current_chunk_id: int = 0
+        self._current_frame_in_chunk: int = 0
+        self._chunk_gt: Dict[int, list] = {}
+        self._chunk_camera: Dict[int, dict] = {}
+        self._camera_json_written: bool = False
+
+    # ------------------------------------------------------------------
+    # Output directory management
+    # ------------------------------------------------------------------
+
+    def set_output_dir(self, output_dir: str | Path) -> None:
+        """Reset chunk state when switching output directories."""
+        super().set_output_dir(output_dir)
+        self._discover_existing_state()
+
+    def _discover_existing_state(self) -> None:
+        """Scan the output dir for existing BOP chunks to support appending."""
+        self._chunk_gt = {}
+        self._chunk_camera = {}
+        self._current_chunk_id = 0
+        self._current_frame_in_chunk = 0
+        self._camera_json_written = (
+            self._output_dir / "camera.json"
+        ).exists()
+
+        if self._output_dir is None:
+            return
+
+        # Find existing chunk directories (six-digit names).
+        chunk_dirs = sorted(
+            d
+            for d in self._output_dir.iterdir()
+            if d.is_dir() and d.name.isdigit() and len(d.name) == 6
+        )
+        if not chunk_dirs:
+            return
+
+        last_chunk_dir = chunk_dirs[-1]
+        last_chunk_id = int(last_chunk_dir.name)
+        gt_path = last_chunk_dir / "scene_gt.json"
+        if not gt_path.exists():
+            self._current_chunk_id = last_chunk_id
+            return
+
+        chunk_gt = load_bop_json(str(gt_path), keys_to_int=True)
+        last_frame_id = max(chunk_gt.keys())
+        next_frame = last_frame_id + 1
+
+        if next_frame % self._frames_per_chunk == 0:
+            # Last chunk is full — start a new one.
+            self._current_chunk_id = last_chunk_id + 1
+            self._current_frame_in_chunk = 0
+        else:
+            # Append to the last chunk.
+            self._current_chunk_id = last_chunk_id
+            self._current_frame_in_chunk = next_frame
+            self._chunk_gt = chunk_gt
+            cam_path = last_chunk_dir / "scene_camera.json"
+            if cam_path.exists():
+                self._chunk_camera = load_bop_json(
+                    str(cam_path), keys_to_int=True
+                )
+
+    # ------------------------------------------------------------------
+    # Writer interface
+    # ------------------------------------------------------------------
+
+    def write(self, result: RenderResult) -> int:
+        """Write one batch of rendered frames in BOP format.
+
+        Requires ``"depth"`` in ``result.data`` in addition to the standard
+        segmentation passes.  Each capture in ``result.captures`` must
+        contain ``"object_poses"`` with per-object world matrices.
+        """
+        data = result.data
+        required_keys = {
+            "instance_segmaps",
+            "instance_attribute_maps",
+            "colors",
+            "depth",
+        }
+        missing = required_keys - data.keys()
+        if missing:
+            raise KeyError(
+                f"BopWriter requires depth data.  Missing keys: {missing}"
+            )
+
+        colors = data["colors"]
+        if self._color_transform is not None:
+            colors = [self._color_transform(c) for c in colors]
+
+        depths = data["depth"]
+        segmaps = data["instance_segmaps"]
+        attr_maps = data["instance_attribute_maps"]
+
+        rgb_ext = ".png" if self._color_file_format == "PNG" else ".jpg"
+        frames_written = 0
+
+        for color, depth, segmap, attr_map, capture in zip(
+            colors, depths, segmaps, attr_maps, result.captures
+        ):
+            # Write camera.json once (global intrinsics from the first frame).
+            if not self._camera_json_written:
+                K = np.asarray(capture["camera_K"])
+                h, w = segmap.shape[:2]
+                write_camera_json(
+                    str(self._output_dir / "camera.json"),
+                    K, self._depth_scale, w, h,
+                )
+                self._camera_json_written = True
+
+            # Ensure chunk subdirectories exist.
+            chunk_dir = self._output_dir / f"{self._current_chunk_id:06d}"
+            for subdir in ("rgb", "depth", "mask", "mask_visib"):
+                (chunk_dir / subdir).mkdir(parents=True, exist_ok=True)
+
+            fid = self._current_frame_in_chunk
+
+            # Save RGB image.
+            save_rgb(
+                str(chunk_dir / "rgb" / f"{fid:06d}{rgb_ext}"),
+                color,
+                self._color_file_format,
+                self._jpg_quality,
+            )
+
+            # Save 16-bit depth.
+            save_depth_uint16(
+                str(chunk_dir / "depth" / f"{fid:06d}.png"),
+                depth,
+                self._depth_scale,
+            )
+
+            # Build a name→idx lookup from the instance attribute map.
+            name_to_idx: Dict[str, int] = {}
+            for entry in attr_map:
+                name = entry.get("name")
+                if name is not None:
+                    name_to_idx[name] = int(entry["idx"])
+
+            # Compute GT annotations from object poses in the capture.
+            cam_mw = np.asarray(capture["camera_matrix_world"])
+            object_poses = capture.get("object_poses", {})
+
+            frame_gt: list = []
+            gt_index = 0
+            for obj_name, obj_info in object_poses.items():
+                obj_mw = np.asarray(obj_info["matrix_world"])
+                # Distance check in world space (rotation-invariant).
+                dist = np.linalg.norm(cam_mw[:3, 3] - obj_mw[:3, 3])
+                if dist > self._ignore_dist_thres:
+                    continue
+
+                gt_entry = compute_scene_gt_entry(
+                    cam_mw,
+                    obj_mw,
+                    obj_info["category_id"],
+                    self._annotation_scale,
+                )
+                frame_gt.append(gt_entry)
+
+                # Save masks from instance segmap.
+                inst_idx = name_to_idx.get(obj_name)
+                if inst_idx is not None:
+                    mask = (segmap == inst_idx).astype(np.uint8)
+                    mask_name = f"{fid:06d}_{gt_index:06d}.png"
+                    save_mask(str(chunk_dir / "mask" / mask_name), mask)
+                    save_mask(str(chunk_dir / "mask_visib" / mask_name), mask)
+
+                gt_index += 1
+
+            self._chunk_gt[fid] = frame_gt
+            self._chunk_camera[fid] = compute_scene_camera_entry(
+                capture["camera_K"],
+                cam_mw,
+                self._depth_scale,
+                self._annotation_scale,
+                self._save_world2cam,
+            )
+
+            frames_written += 1
+
+            # Flush chunk when full and start a fresh one.
+            if (fid + 1) % self._frames_per_chunk == 0:
+                self._flush_chunk(chunk_dir)
+                self._current_chunk_id += 1
+                self._current_frame_in_chunk = 0
+                self._chunk_gt = {}
+                self._chunk_camera = {}
+            else:
+                self._current_frame_in_chunk += 1
+
+        # Flush the (possibly partial) current chunk so the JSON files
+        # are always up-to-date on disk after each write() call.
+        if self._chunk_gt and self._current_frame_in_chunk != 0:
+            chunk_dir = (
+                self._output_dir / f"{self._current_chunk_id:06d}"
+            )
+            self._flush_chunk(chunk_dir)
+
+        self._has_written_output = True
+        return frames_written
+
+    def _flush_chunk(self, chunk_dir: Path) -> None:
+        """Write ``scene_gt.json`` and ``scene_camera.json`` for the chunk."""
+        save_bop_json(str(chunk_dir / "scene_gt.json"), self._chunk_gt)
+        save_bop_json(
+            str(chunk_dir / "scene_camera.json"), self._chunk_camera
+        )

@@ -84,7 +84,8 @@ VIEW_TRANSFORMS = frozenset(
     {"Standard", "Filmic", "AgX", "Khronos PBR Neutral", "Raw"}
 )
 IMAGE_FORMATS = frozenset({"JPEG", "PNG"})
-DATASET_FORMATS = frozenset({"coco", "yolo"})
+DATASET_FORMATS = frozenset({"coco", "yolo", "bop"})
+ANNOTATION_UNITS = frozenset({"m", "dm", "cm", "mm"})
 
 # Matches messages that already start with a key path, such as "radius_min: "
 # or "materials[0].preset: ", so nested paths join with a dot.
@@ -2543,6 +2544,53 @@ class CocoConfig(BaseConfig):
 
 
 @dataclasses.dataclass(frozen=True)
+class BopConfig(BaseConfig):
+    """BOP format writer settings.
+
+    Attributes:
+        depth_scale: Factor to multiply uint16 depth values by to get
+            depth in mm. Default 1.0 gives 1 mm precision and 65.535 m range.
+        annotation_unit: Unit for pose annotations, one of
+            :data:`ANNOTATION_UNITS`. Default ``"m"`` keeps annotations in
+            metres, matching the Blender / illusion coordinate convention.
+        frames_per_chunk: Number of frames per BOP chunk directory.
+        save_world2cam: Whether to include ``cam_R_w2c`` and ``cam_t_w2c``
+            in ``scene_camera.json``.
+        ignore_dist_thres: Maximum distance in metres between camera and
+            object; farther objects are excluded from annotations.
+
+    Example:
+        bop_config = BopConfig(annotation_unit="m", frames_per_chunk=500)
+    """
+
+    depth_scale: float = 1.0
+    annotation_unit: str = "m"
+    frames_per_chunk: int = 1000
+    save_world2cam: bool = True
+    ignore_dist_thres: float = 100.0
+
+    def __post_init__(self) -> None:
+        """Validate the BOP settings.
+
+        Raises:
+            ValueError: If a setting is invalid.
+        """
+        _check_number(
+            "depth_scale", self.depth_scale, 0.0, exclusive_minimum=True
+        )
+        _check_choice(
+            "annotation_unit", self.annotation_unit, ANNOTATION_UNITS
+        )
+        _check_int("frames_per_chunk", self.frames_per_chunk, 1)
+        _check_number(
+            "ignore_dist_thres",
+            self.ignore_dist_thres,
+            0.0,
+            exclusive_minimum=True,
+        )
+
+
+@dataclasses.dataclass(frozen=True)
 class ShardConfig(BaseConfig):
     """Split of a generation run into separately written shards.
 
@@ -2593,6 +2641,7 @@ class WriterConfig(BaseConfig):
         stratify: Whether the export split keeps the category distribution
             in every subset.
         coco: Info and licenses of the written COCO annotations.
+        bop: BOP format settings (depth scale, annotation unit, chunking).
 
     Example:
         writer_config = WriterConfig(image_format="PNG", dataset_format="yolo")
@@ -2606,12 +2655,13 @@ class WriterConfig(BaseConfig):
     split_seed: int = 42
     stratify: bool = True
     coco: CocoConfig = dataclasses.field(default_factory=CocoConfig)
+    bop: BopConfig = dataclasses.field(default_factory=BopConfig)
 
     def __post_init__(self) -> None:
-        """Validate the writer settings and coerce the COCO section.
+        """Validate the writer settings and coerce the COCO and BOP sections.
 
         Raises:
-            TypeError: If the COCO section has the wrong type.
+            TypeError: If a nested section has the wrong type.
             ValueError: If a setting is invalid.
         """
         _check_choice("image_format", self.image_format, IMAGE_FORMATS)
@@ -2648,6 +2698,9 @@ class WriterConfig(BaseConfig):
         _check_int("split_seed", self.split_seed, 0)
         object.__setattr__(
             self, "coco", build_config("coco", CocoConfig, self.coco)
+        )
+        object.__setattr__(
+            self, "bop", build_config("bop", BopConfig, self.bop)
         )
 
 
