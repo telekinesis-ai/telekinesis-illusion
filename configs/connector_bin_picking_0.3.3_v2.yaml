@@ -2,7 +2,7 @@
 
 # DatasetConfig
 dataset:
-  name: bin_picking_0.3.3_v2
+  name: connector_bin_picking_0.3.3_v2
   num_images: 5
   output_directory: output
   shard:
@@ -83,7 +83,7 @@ models:
     shading: AUTO_SMOOTH
 
   - model_name: black_cable_gland
-    model_path:  models/parts/production_parts/black_cable_gland.glb
+    model_path: models/parts/production_parts/black_cable_gland.glb
     groups: [part]
     category_name: black_cable_gland
     category_id: 2
@@ -93,7 +93,7 @@ models:
     shading: AUTO_SMOOTH
 
   - model_name: multi_pin_circular_connector
-    model_path:  models/parts/production_parts/multi_pin_circular_connector.glb
+    model_path: models/parts/production_parts/multi_pin_circular_connector.glb
     groups: [part]
     category_name: multi_pin_circular_connector
     category_id: 3
@@ -103,7 +103,7 @@ models:
     shading: AUTO_SMOOTH
 
   - model_name: panel_mount_pilot_light
-    model_path:  models/parts/production_parts/panel_mount_pilot_light.glb
+    model_path: models/parts/production_parts/panel_mount_pilot_light.glb
     groups: [part]
     category_name: panel_mount_pilot_light
     category_id: 4
