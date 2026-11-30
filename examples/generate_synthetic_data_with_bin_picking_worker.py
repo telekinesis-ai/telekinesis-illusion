@@ -21,7 +21,7 @@ def main(argv: Sequence[str] = ()) -> None:
         default=(
             Path(__file__).resolve().parents[1]
             / "configs"
-            / "connector_bin_picking_0.3.3_v2.yaml"
+            / "connector_bin_picking_0.4.0_v2.yaml"
         ),
         help="Path to the bin-picking YAML configuration (default: %(default)s).",
     )

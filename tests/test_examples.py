@@ -106,7 +106,7 @@ def test_quickstarts_render_multiple_samples(tmp_path, name):
 def test_worker_renders_and_exports_coco_shards(tmp_path):
     """The YAML example renders shards, merges them, and exports COCO splits."""
     config = yaml.safe_load(
-        (ROOT / "configs/connector_bin_picking_0.3.3_v2.yaml").read_text(encoding="utf8")
+        (ROOT / "configs/connector_bin_picking_0.4.0_v2.yaml").read_text(encoding="utf8")
     )
     config["dataset"].update(
         name="test_bins",

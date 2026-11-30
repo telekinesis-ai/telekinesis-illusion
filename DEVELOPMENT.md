@@ -170,10 +170,10 @@ Pass that engine to `SyntheticDataGenerator`. Set
 
 The bin-picking worker builds a complete generation run from one YAML file,
 such as the tracked
-[bin-picking configuration](configs/connector_bin_picking_0.3.3_v2.yaml):
+[bin-picking configuration](configs/connector_bin_picking_0.4.0_v2.yaml):
 
 ```bash
-python examples/generate_synthetic_data_with_bin_picking_worker.py --config-file configs/connector_bin_picking_0.3.3_v2.yaml --no-preview
+python examples/generate_synthetic_data_with_bin_picking_worker.py --config-file configs/connector_bin_picking_0.4.0_v2.yaml --no-preview
 ```
 
 This writes shards and merged annotations under
@@ -184,7 +184,7 @@ runs. Set `dataset_format` to `coco` or `yolo` in a local YAML copy to also
 export split datasets to `coco_format/` or `yolo_format/`. Use a new dataset
 name for another exported run: the worker asks before replacing an existing
 export directory. The script defaults to
-`configs/connector_bin_picking_0.3.3_v2.yaml`; use `--config-file` to select another file
+`configs/connector_bin_picking_0.4.0_v2.yaml`; use `--config-file` to select another file
 and `--preview` or `--no-preview` to control the viewer.
 
 #### Configuration structure
@@ -342,7 +342,7 @@ import yaml
 
 from telekinesis.illusion import config
 
-with open("configs/connector_bin_picking_0.3.3_v2.yaml", encoding="utf-8") as file:
+with open("configs/connector_bin_picking_0.4.0_v2.yaml", encoding="utf-8") as file:
     raw = yaml.safe_load(file)
 camera_pose = config.CameraPoseRandomizerConfig.from_dict(
     raw["randomizers"]["camera_pose"]

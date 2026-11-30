@@ -2,7 +2,7 @@
 
 # DatasetConfig
 dataset:
-  name: gearwheel_bin_picking_0.3.3_v1
+  name: gearwheel_bin_picking_0.4.0_v1
   num_images: 5
   output_directory: output
   shard:

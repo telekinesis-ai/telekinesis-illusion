@@ -69,7 +69,7 @@ Full documentation: [Telekinesis Agentic OS: Illusion](https://docs.telekinesis.
 ## Tested configurations
 
 The following configurations have been manually tested with
-`telekinesis-illusion` 0.2.2 and Python 3.11. This list records known-working
+`telekinesis-illusion` 0.4.0 and Python 3.11. This list records known-working
 setups; other configurations may also work.
 
 | Operating system | Hardware |
@@ -101,7 +101,7 @@ python examples/quickstart_flying_things.py --preview
 python examples/quickstart_parts_in_bin.py --preview
 ```
 ```bash
-python examples/generate_synthetic_data_with_bin_picking_worker.py --config-file configs/connector_bin_picking_0.3.3_v2.yaml --preview
+python examples/generate_synthetic_data_with_bin_picking_worker.py --config-file configs/connector_bin_picking_0.4.0_v2.yaml --preview
 ```
 
 The bin-picking worker defaults to this example YAML with preview disabled.
@@ -111,7 +111,7 @@ or `--no-preview` to control the viewer.
 ### Connector bin picking results
 
 Synthetic images generated with the
-[`connector_bin_picking_0.3.3_v2.yaml`](configs/connector_bin_picking_0.3.3_v2.yaml)
+[`connector_bin_picking_0.4.0_v2.yaml`](configs/connector_bin_picking_0.4.0_v2.yaml)
 config alongside real captures from the same camera setup:
 
 | Real | Synthetic |
