@@ -1,6 +1,14 @@
-"""Generate a "flying things"-type dataset."""
+"""Generate a "flying things"-type dataset and export it in YOLO format.
+
+The shards and the YOLO dataset, split into train, validation and test, are
+written to <output-dir>/simple_object_based_quickstart/.
+"""
 
 import argparse
+import shutil
+import uuid
+from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 
@@ -10,6 +18,7 @@ from telekinesis.illusion.core.engine import BlenderEngine
 from telekinesis.illusion.core.synthetic_data_generator import (
     SyntheticDataGenerator,
 )
+from telekinesis.illusion.dataset import converter, dataset_generator
 from telekinesis.illusion.randomizer.randomizer import Randomizer
 from telekinesis.illusion.randomizer.randomizer_node import (
     BackgroundRandomizer,
@@ -24,6 +33,8 @@ from telekinesis.illusion.types.model import Model
 from telekinesis.illusion.utils.assets import resolve_asset_dir
 from telekinesis.illusion.writer.writer import CocoWriter
 
+DATASET_NAME = "simple_object_based_quickstart"
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -33,8 +44,13 @@ def main():
         default=True,
         help="Open the generated dataset in the interactive viewer.",
     )
-    parser.add_argument("--num-images", type=int, default=5)
-    parser.add_argument("--output-dir", type=str, default=None)
+    parser.add_argument("--num-images", type=int, default=10)
+    parser.add_argument(
+        "--output-dir",
+        type=str,
+        default="output",
+        help=f"Directory the {DATASET_NAME} dataset directory is created in.",
+    )
     parser.add_argument("--resolution", type=int, default=720)
     parser.add_argument("--samples", type=int, default=None)
     parser.add_argument("--device", default="CUDA")
@@ -215,9 +231,15 @@ def main():
         node_name="camera_pose_randomizer",
     )
 
-    # Create the writer
+    # Each run writes a new shard next to the shards of earlier runs; the
+    # export below contains all of them.
+    dataset_dir = Path(args.output_dir) / DATASET_NAME
+    shards_dir = dataset_dir / "shards"
+    shard_name = (
+        f"shard_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}"
+    )
     writer = CocoWriter(
-        output_dir=args.output_dir, include_camera_metadata=True
+        output_dir=str(shards_dir / shard_name), include_camera_metadata=True
     )
 
     # Create the data generator with environment, randomizer and writer
@@ -234,10 +256,23 @@ def main():
     # Generate data
     data_generator.generate(num_images=args.num_images)
 
-    if args.preview:
-        from telekinesis.illusion.viewer.shard_viewer import view_coco
+    # Merge the shards and export them as a YOLO dataset split into
+    # train, validation and test.
+    coco_shard_merger = dataset_generator.CocoShardMerger(shards_dir)
+    coco_shard_merger.merge()
+    export_dir = dataset_dir / "dataset_yolo"
+    # The export is rebuilt from all shards, so an earlier one is replaced.
+    if export_dir.exists():
+        shutil.rmtree(export_dir)
+    converter.DatasetConverter(
+        merged_dataset_dir=shards_dir,
+        output_dir=export_dir,
+        dataset_format="yolo",
+        ratios=(0.7, 0.2, 0.1),
+    ).split()
 
-        view_coco(writer.get_output_dir())
+    if args.preview:
+        coco_shard_merger.preview(title=f"{DATASET_NAME} - YOLO")
 
 
 if __name__ == "__main__":

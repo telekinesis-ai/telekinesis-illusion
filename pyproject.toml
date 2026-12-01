@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telekinesis-illusion"
-version = "0.4.0"
+version = "0.4.1"
 description = "A synthetic data generation package."
 readme = "README.md"
 requires-python = "~=3.11.0"
@@ -88,6 +88,9 @@ exclude = [
     "LICENSE.upstream",
     "resources/**/*",
     "external/vhacd/*.sh",
+]
+"telekinesis.illusion.examples" = [
+    "configs/*.yaml",
 ]
 
 [tool.setuptools.exclude-package-data]

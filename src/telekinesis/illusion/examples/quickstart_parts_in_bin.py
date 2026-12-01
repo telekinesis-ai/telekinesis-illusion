@@ -1,6 +1,14 @@
-"""Generate a bin-picking dataset."""
+"""Generate a bin-picking dataset and export it in COCO format.
+
+The shards and the COCO dataset, split into train, validation and test, are
+written to <output-dir>/simple_bin_picking_quickstart/.
+"""
 
 import argparse
+import shutil
+import uuid
+from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 
@@ -10,6 +18,7 @@ from telekinesis.illusion.core.engine import BlenderEngine
 from telekinesis.illusion.core.synthetic_data_generator import (
     SyntheticDataGenerator,
 )
+from telekinesis.illusion.dataset import converter, dataset_generator
 from telekinesis.illusion.randomizer.randomizer import Randomizer
 from telekinesis.illusion.randomizer.randomizer_node import (
     BackgroundRandomizer,
@@ -24,6 +33,8 @@ from telekinesis.illusion.types.model import Model
 from telekinesis.illusion.utils.assets import resolve_asset_dir
 from telekinesis.illusion.writer.writer import CocoWriter
 
+DATASET_NAME = "simple_bin_picking_quickstart"
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -33,8 +44,13 @@ def main():
         default=True,
         help="Open the generated dataset in the interactive viewer.",
     )
-    parser.add_argument("--num-images", type=int, default=5)
-    parser.add_argument("--output-dir", type=str, default=None)
+    parser.add_argument("--num-images", type=int, default=10)
+    parser.add_argument(
+        "--output-dir",
+        type=str,
+        default="output",
+        help=f"Directory the {DATASET_NAME} dataset directory is created in.",
+    )
     parser.add_argument("--resolution", type=int, default=720)
     parser.add_argument("--samples", type=int, default=None)
     parser.add_argument("--device", default="CUDA")
@@ -101,7 +117,7 @@ def main():
     environment.add(
         config.ModelConfig.from_path(
             model_3_path,
-            model_name="crate_2",
+            model_name="bin_2",
             groups="bins",
             uv_mapping="cube",
             collision_shape="MESH",
@@ -133,7 +149,7 @@ def main():
     # Add container instance ranodmizer
     container_instance_randomizer = ModelInstanceRandomizer(
         config.InstanceRandomizerConfig(
-            counts={"crate_2": (1, 1)},
+            counts={"bin_2": (1, 1)},
             min_num_total_models=1,
             max_num_total_models=1,
         )
@@ -183,13 +199,13 @@ def main():
 
     material_randomizer = MaterialRandomizer(
         config.MaterialRandomizerConfig(
-            target_models=("crate_2",), groups=("plastic",)
+            target_models=("bin_2",), groups=("plastic",)
         )
     )
 
     randomizer.add(
         randomizer_node=material_randomizer,
-        node_name="material_randomizer_crate",
+        node_name="material_randomizer_bin",
     )
 
     # Add background randomizer
@@ -246,7 +262,7 @@ def main():
                 sampler="shell_sampler",
                 min_distance=0.3,
                 params={
-                    "center": ("crate_2",),
+                    "center": ("bin_2",),
                     "radius_min": 1.2,
                     "radius_max": 1.6,
                     "elevation_min": 50.0,
@@ -270,9 +286,15 @@ def main():
         node_name="camera_pose_randomizer",
     )
 
-    # Create the writer
+    # Each run writes a new shard next to the shards of earlier runs; the
+    # export below contains all of them.
+    dataset_dir = Path(args.output_dir) / DATASET_NAME
+    shards_dir = dataset_dir / "shards"
+    shard_name = (
+        f"shard_{datetime.now():%Y%m%d_%H%M%S}_{uuid.uuid4().hex[:8]}"
+    )
     writer = CocoWriter(
-        output_dir=args.output_dir, include_camera_metadata=True
+        output_dir=str(shards_dir / shard_name), include_camera_metadata=True
     )
 
     # Create the data generator with environment, randomizer and writer
@@ -288,17 +310,30 @@ def main():
 
     # Preparation creates the models once; static transforms can now be set.
     data_generator.prepare()
-    environment.get_models_by_name("crate_2").set_location(
+    environment.get_models_by_name("bin_2").set_location(
         np.array([0.0, 0.0, -0.05])
     )
 
     # Generate data
     data_generator.generate(num_images=args.num_images)
 
-    if args.preview:
-        from telekinesis.illusion.viewer.shard_viewer import view_coco
+    # Merge the shards and export them as a COCO dataset split into
+    # train, validation and test.
+    coco_shard_merger = dataset_generator.CocoShardMerger(shards_dir)
+    coco_shard_merger.merge()
+    export_dir = dataset_dir / "dataset_coco"
+    # The export is rebuilt from all shards, so an earlier one is replaced.
+    if export_dir.exists():
+        shutil.rmtree(export_dir)
+    converter.DatasetConverter(
+        merged_dataset_dir=shards_dir,
+        output_dir=export_dir,
+        dataset_format="coco",
+        ratios=(0.7, 0.2, 0.1),
+    ).split()
 
-        view_coco(writer.get_output_dir())
+    if args.preview:
+        coco_shard_merger.preview(title=f"{DATASET_NAME} - COCO")
 
 
 if __name__ == "__main__":

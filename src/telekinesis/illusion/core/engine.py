@@ -195,6 +195,20 @@ class BlenderEngine:
             ):
                 blender_scene.frame_set(frame)
                 camera = blender_scene.camera
+                # Per-object world poses for pose-aware writers (BOP).
+                object_poses = {}
+                for obj in blender_scene.objects:
+                    if (
+                        obj.type == "MESH"
+                        and not obj.hide_render
+                        and "category_id" in obj
+                    ):
+                        object_poses[obj.name] = {
+                            "category_id": int(obj["category_id"]),
+                            "matrix_world": [
+                                list(row) for row in obj.matrix_world
+                            ],
+                        }
                 captures.append(
                     {
                         "frame": frame,
@@ -203,6 +217,7 @@ class BlenderEngine:
                         ],
                         "camera_lens_mm": camera.data.lens,
                         "camera_K": get_intrinsics_as_K_matrix().tolist(),
+                        "object_poses": object_poses,
                     }
                 )
             if not captures:

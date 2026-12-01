@@ -12,7 +12,7 @@ dataset:
     image_format: JPEG
     jpg_quality: 98
     max_size_gb: 50
-    dataset_format: null
+    dataset_format: coco
     split_ratios: [0.7, 0.2, 0.1]
     split_seed: 42
     stratify: true

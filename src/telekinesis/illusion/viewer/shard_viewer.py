@@ -18,8 +18,8 @@ from tkinter import filedialog, messagebox
 # any tk.Canvas method not explicitly defined on ImagePanel to self._canvas.
 from turtle import __forwardmethods
 from pathlib import Path
-from typing import NamedTuple
 import numpy as np
+import yaml
 from PIL import Image, ImageDraw, ImageFont, ImageTk
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -33,7 +33,7 @@ parser.add_argument(
     default=None,
     type=str,
     metavar="PATH",
-    help="path to dataset directory containing an images folder and coco_annotations.json",
+    help="path to a COCO or YOLO dataset, split or shard directory",
 )
 
 from pycocotools import mask as mask_utils
@@ -87,12 +87,17 @@ def draw_masks(draw_layer: Image.Image, objects, obj_categories, ignore, alpha):
 class Data:
     """Handles data related stuff."""
 
-    def __init__(self, dataset_dir: str, annotations_file: str):
+    def __init__(self, dataset_dir: str | os.PathLike, instances: dict):
+        """
+        Args:
+            dataset_dir: Directory the image file names are relative to.
+            instances: COCO annotations with "images", "annotations" and
+                "categories".
+        """
         self.dataset_dir = Path(dataset_dir).expanduser().resolve()
-        instances, images, categories = parse_coco(annotations_file)
         self.instances = instances
-        self.images = ImageList(images)
-        self.categories = categories
+        self.images = ImageList(get_images(instances))
+        self.categories = get_categories(instances)
 
         self.current_image = self.images.next()
 
@@ -148,19 +153,11 @@ class Data:
         self.current_image = self.images.prev()
 
 
-def parse_coco(annotations_file: str) -> tuple:
-    """Parses COCO json annotation file."""
-    instances = load_annotations(annotations_file)
-    images = get_images(instances)
-    categories = get_categories(instances)
-    return instances, images, categories
-
-
-def load_annotations(fname: str) -> dict:
+def load_annotations(fname: str | os.PathLike) -> dict:
     """Loads annotations file."""
     logging.info(f"Parsing {fname}...")
 
-    with open(fname) as f:
+    with open(fname, encoding="utf-8") as f:
         instances = json.load(f)
     return instances
 
@@ -1051,108 +1048,262 @@ def print_info(message: str):
 
 
 SHARD_ANNOTATIONS = "coco_annotations.json"
-MERGED_ANNOTATIONS = "merged_coco_annotations.json"
 SPLIT_ANNOTATIONS = "_annotations.coco.json"
+YOLO_DATA_FILE = "data.yaml"
+IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp")
 
 
-class DatasetLayout(NamedTuple):
-    annotations_filename: str
-    images_subdir: str | None
-    layout_name: str  # "shard" | "merged" | "split"
+def yolo_split_to_coco(yolo_root: Path, images_subdir: str, names) -> dict:
+    """Convert one split of a YOLO dataset into COCO annotations.
 
+    Labels are read from the labels directory that mirrors the images
+    directory (the last "images" path component replaced by "labels").
+    Segmentation labels (class followed by polygon coordinates) become
+    polygon segmentations with their bounding box; detection labels (class,
+    center x, center y, width, height) become boxes only. Images without a
+    label file have no annotations.
 
-def detect_dataset_layout(dataset_dir: Path) -> DatasetLayout:
-    """Inspect a directory and decide whether it holds a shard, merged, or split COCO dataset.
+    Args:
+        yolo_root: Root of the YOLO dataset, which holds data.yaml.
+        images_subdir: Images directory of the split, relative to yolo_root,
+            for example "images/train".
+        names: Class names from data.yaml, as a list or a dict keyed by
+            class index.
 
-    Precedence: merged > shard > split. Raises FileNotFoundError if none match.
+    Returns:
+        COCO annotations whose image file names are relative to yolo_root.
+        Category IDs are the YOLO class indices.
     """
-    if (dataset_dir / MERGED_ANNOTATIONS).is_file():
-        return DatasetLayout(MERGED_ANNOTATIONS, None, "merged")
-    if (dataset_dir / SHARD_ANNOTATIONS).is_file() and (
-        dataset_dir / "images"
-    ).is_dir():
-        return DatasetLayout(SHARD_ANNOTATIONS, "images", "shard")
-    if (dataset_dir / SPLIT_ANNOTATIONS).is_file():
-        return DatasetLayout(SPLIT_ANNOTATIONS, None, "split")
-    raise FileNotFoundError(
-        f"No recognizable COCO dataset in {dataset_dir}.\n"
-        f"Looked for: {MERGED_ANNOTATIONS} (merged), "
-        f"{SHARD_ANNOTATIONS} + images/ (shard), or {SPLIT_ANNOTATIONS} (split)."
+    images_dir = yolo_root / images_subdir
+    parts = list(Path(images_subdir).parts)
+    parts[len(parts) - 1 - parts[::-1].index("images")] = "labels"
+    labels_dir = yolo_root.joinpath(*parts)
+
+    images = []
+    annotations = []
+    image_paths = sorted(
+        path for path in images_dir.iterdir()
+        if path.suffix.lower() in IMAGE_SUFFIXES
     )
+    for image_id, image_path in enumerate(image_paths):
+        with Image.open(image_path) as image:
+            width, height = image.size
+        images.append({
+            "id": image_id,
+            "file_name": image_path.relative_to(yolo_root).as_posix(),
+            "width": width,
+            "height": height,
+        })
+        label_path = labels_dir / f"{image_path.stem}.txt"
+        if not label_path.is_file():
+            continue
+        for line in label_path.read_text(encoding="utf-8").splitlines():
+            values = line.split()
+            if not values:
+                continue
+            coords = np.asarray(values[1:], dtype=np.float64)
+            if len(coords) == 4:
+                center_x, center_y, box_w, box_h = coords * [width, height] * 2
+                bbox = [center_x - box_w / 2, center_y - box_h / 2, box_w, box_h]
+                segmentation = []
+            else:
+                polygon = coords.reshape(-1, 2) * [width, height]
+                x_min, y_min = polygon.min(axis=0)
+                x_max, y_max = polygon.max(axis=0)
+                bbox = [x_min, y_min, x_max - x_min, y_max - y_min]
+                segmentation = [polygon.flatten().tolist()]
+            annotations.append({
+                "id": len(annotations) + 1,
+                "image_id": image_id,
+                "category_id": int(values[0]),
+                "bbox": [float(v) for v in bbox],
+                "area": float(bbox[2] * bbox[3]),
+                "iscrowd": 0,
+                "segmentation": segmentation,
+            })
+
+    class_names = names.items() if isinstance(names, dict) else enumerate(names)
+    return {
+        "info": {"description": f"YOLO {images_subdir}"},
+        "images": images,
+        "annotations": annotations,
+        "categories": [
+            {"id": int(class_id), "name": str(name)}
+            for class_id, name in class_names
+        ],
+    }
 
 
-def view_coco(
-    dataset_dir: str | os.PathLike,
-    *,
-    images_subdir: str | None = "images",
-    annotations_filename: str = "coco_annotations.json",
-    title: str = "COCO Viewer",
-):
+def load_coco_groups(dataset_dir: Path) -> tuple[Path, dict[str, dict]]:
+    """Load a COCO or YOLO dataset as COCO annotations per split or shard.
+
+    Accepted directories:
+
+    - a single COCO shard (coco_annotations.json with an images directory),
+    - a split of a COCO export (_annotations.coco.json),
+    - a split of a YOLO export (images/<split> or labels/<split> below the
+      directory that holds data.yaml),
+    - a full YOLO export (data.yaml); its train, val and test entries are
+      the splits,
+    - a directory whose sub-directories are COCO shards or COCO splits,
+      such as the shards directory or a full COCO export.
+
+    Args:
+        dataset_dir: The dataset, split or shard directory.
+
+    Returns:
+        The directory the image file names are relative to, and the COCO
+        annotations of every split or shard, keyed by its name.
+
+    Raises:
+        FileNotFoundError: If dataset_dir holds none of these layouts.
     """
-    Launch the COCO viewer UI for a dataset folder.
+    if (dataset_dir / SHARD_ANNOTATIONS).is_file():
+        return dataset_dir, {
+            dataset_dir.name: load_annotations(dataset_dir / SHARD_ANNOTATIONS)
+        }
+    if (dataset_dir / SPLIT_ANNOTATIONS).is_file():
+        return dataset_dir, {
+            dataset_dir.name: load_annotations(dataset_dir / SPLIT_ANNOTATIONS)
+        }
+    yolo_root = dataset_dir.parent.parent
+    if (
+        dataset_dir.parent.name in ("images", "labels")
+        and (yolo_root / YOLO_DATA_FILE).is_file()
+    ):
+        names = yaml.safe_load(
+            (yolo_root / YOLO_DATA_FILE).read_text(encoding="utf-8")
+        )["names"]
+        return yolo_root, {
+            dataset_dir.name: yolo_split_to_coco(
+                yolo_root, f"images/{dataset_dir.name}", names
+            )
+        }
+    if (dataset_dir / YOLO_DATA_FILE).is_file():
+        data = yaml.safe_load(
+            (dataset_dir / YOLO_DATA_FILE).read_text(encoding="utf-8")
+        )
+        groups = {
+            split: yolo_split_to_coco(dataset_dir, data[split], data["names"])
+            for split in ("train", "val", "test")
+            if data.get(split) and (dataset_dir / data[split]).is_dir()
+        }
+        if groups:
+            return dataset_dir, groups
+
+    groups = {}
+    for child in sorted(path for path in dataset_dir.iterdir() if path.is_dir()):
+        for annotations_name in (SPLIT_ANNOTATIONS, SHARD_ANNOTATIONS):
+            if (child / annotations_name).is_file():
+                coco = load_annotations(child / annotations_name)
+                for image in coco["images"]:
+                    image["file_name"] = f"{child.name}/{image['file_name']}"
+                groups[child.name] = coco
+                break
+    if not groups:
+        raise FileNotFoundError(
+            f"No COCO or YOLO dataset in {dataset_dir}. Expected "
+            f"{SHARD_ANNOTATIONS} (shard), {SPLIT_ANNOTATIONS} (COCO split), "
+            f"{YOLO_DATA_FILE} (YOLO export), images/<split> of a YOLO export, "
+            f"or sub-directories with shards or COCO splits."
+        )
+    return dataset_dir, groups
+
+
+def combine_coco_groups(groups: dict[str, dict]) -> dict:
+    """Combine COCO annotations of several splits or shards into one.
+
+    Image and annotation IDs are renumbered, since each split or shard may
+    use the same IDs. Categories are the union of all categories by ID.
+
+    Args:
+        groups: COCO annotations keyed by split or shard name, with image
+            file names relative to the same directory.
+
+    Returns:
+        The combined COCO annotations.
+    """
+    combined = {"info": {}, "images": [], "annotations": [], "categories": []}
+    categories = {}
+    for coco in groups.values():
+        image_ids = {}
+        for image in coco["images"]:
+            image_ids[image["id"]] = len(combined["images"])
+            combined["images"].append({**image, "id": image_ids[image["id"]]})
+        for annotation in coco["annotations"]:
+            combined["annotations"].append({
+                **annotation,
+                "id": len(combined["annotations"]) + 1,
+                "image_id": image_ids[annotation["image_id"]],
+            })
+        for category in coco["categories"]:
+            categories.setdefault(category["id"], category)
+    combined["categories"] = [categories[i] for i in sorted(categories)]
+    return combined
+
+
+def view_coco(dataset_dir: str | os.PathLike, *, title: str = "COCO Viewer"):
+    """
+    Launch the viewer for a COCO or YOLO dataset, split or shard directory.
+
+    The accepted directories are listed in :func:`load_coco_groups`. The
+    viewer opens with all images. When the directory holds several splits
+    or shards, a selector restricts the view to one of them.
 
     Parameters
     ----------
     dataset_dir:
-        Path to dataset directory containing the images folder and coco annotations json.
-    images_subdir:
-        Name of the images subdirectory inside dataset_dir (default: "images").
-        Set to ``None`` to skip the images-directory validation — useful when
-        image paths in the annotation file are already relative to *dataset_dir*
-        (e.g. after merging multiple shards, or for split datasets with flat
-        images alongside ``_annotations.coco.json``).
-    annotations_filename:
-        Name of the annotation json file inside dataset_dir (default: "coco_annotations.json").
-        Use "merged_coco_annotations.json" for merged datasets and
-        "_annotations.coco.json" for splits — or call :func:`detect_dataset_layout`
-        to pick the right values automatically.
+        The dataset, split or shard directory.
     title:
         Window title.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the directory holds no COCO or YOLO dataset.
     """
-    dataset_dir = Path(dataset_dir).expanduser().resolve()
-    annotations_file = dataset_dir / annotations_filename
+    base_dir, groups = load_coco_groups(
+        Path(dataset_dir).expanduser().resolve()
+    )
 
     root = tk.Tk()
     root.title(title)
+    selector_frame = None
 
-    # Validate expected structure
-    if not dataset_dir.exists() or not dataset_dir.is_dir():
-        root.geometry("360x170")
-        messagebox.showerror(
-            "Error!", f"Dataset directory does not exist:\n{dataset_dir}"
-        )
-        root.destroy()
-        raise FileNotFoundError(
-            f"Dataset directory does not exist: {dataset_dir}"
-        )
-
-    if images_subdir is not None:
-        images_dir = dataset_dir / images_subdir
-        if not images_dir.exists() or not images_dir.is_dir():
-            root.geometry("360x170")
-            messagebox.showerror(
-                "Error!", f"Images directory not found:\n{images_dir}"
-            )
-            root.destroy()
-            raise FileNotFoundError(f"Images directory not found: {images_dir}")
-
-    if not annotations_file.exists() or not annotations_file.is_file():
-        root.geometry("360x170")
-        messagebox.showerror(
-            "Error!", f"Annotation file not found:\n{annotations_file}"
-        )
-        root.destroy()
-        raise FileNotFoundError(
-            f"Annotation file not found: {annotations_file}"
+    def show(instances: dict) -> None:
+        for widget in root.winfo_children():
+            if widget is not selector_frame:
+                widget.destroy()
+        data = Data(base_dir, instances)
+        statusbar = StatusBar(root)
+        sliders = SlidersBar(root)
+        objects_panel = ObjectsPanel(root)
+        menu = Menu(root)
+        image_panel = ImagePanel(root)
+        Controller(
+            data, root, image_panel, statusbar, menu, objects_panel, sliders
         )
 
-    data = Data(str(dataset_dir), str(annotations_file))
-    statusbar = StatusBar(root)
-    sliders = SlidersBar(root)
-    objects_panel = ObjectsPanel(root)
-    menu = Menu(root)
-    image_panel = ImagePanel(root)
-    Controller(data, root, image_panel, statusbar, menu, objects_panel, sliders)
+    combined = combine_coco_groups(groups)
+    if len(groups) > 1:
+        all_label = f"All ({len(groups)} splits/shards)"
+        selector_frame = ttk.Frame(root)
+        selector_frame.pack(side=tk.TOP, fill=tk.X)
+        ttk.Label(selector_frame, text="Show:").pack(side=tk.LEFT, padx=4)
+        group_var = tk.StringVar(value=all_label)
+        combo = ttk.Combobox(
+            selector_frame,
+            textvariable=group_var,
+            values=[all_label, *groups],
+            state="readonly",
+            width=60,
+        )
+        combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
+        combo.bind(
+            "<<ComboboxSelected>>",
+            lambda _event: show(groups.get(group_var.get(), combined)),
+        )
+    show(combined)
 
     root.mainloop()
 
@@ -1173,21 +1324,13 @@ def main():
 
     dataset_dir = Path(args.dataset).expanduser().resolve()
     try:
-        layout = detect_dataset_layout(dataset_dir)
+        view_coco(dataset_dir, title=f"Dataset Viewer - {dataset_dir.name}")
     except FileNotFoundError as e:
         root = tk.Tk()
-        root.title("COCO Viewer")
+        root.title("Dataset Viewer")
         root.geometry("420x180")
         messagebox.showerror("Error!", str(e))
         root.destroy()
-        return
-
-    view_coco(
-        dataset_dir,
-        images_subdir=layout.images_subdir,
-        annotations_filename=layout.annotations_filename,
-        title=f"COCO Viewer - {layout.layout_name}: {dataset_dir.name}",
-    )
 
 
 if __name__ == "__main__":

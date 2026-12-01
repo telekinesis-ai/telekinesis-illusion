@@ -4,6 +4,7 @@ Worker class for generating shards for the bin picking use case.
 
 import math
 import shutil
+import tempfile
 from collections.abc import Mapping
 from importlib import metadata
 from pathlib import Path
@@ -50,7 +51,8 @@ from telekinesis.illusion.randomizer.randomizer_node import (
     STAGE_APPEARANCE,
     STAGE_CAMERA,
 )
-from telekinesis.illusion.writer.writer import CocoWriter
+from telekinesis.illusion.writer import bop_writer
+from telekinesis.illusion.writer.writer import BopWriter, CocoWriter
 from telekinesis.illusion.utils.assets import (
     resolve_asset_dir,
     resolve_asset_path,
@@ -71,8 +73,19 @@ class BinPickingWorker:
     (per light name), and camera_pose. Every model has exactly one role
     group: part, container or distractor.
 
+    The output is written below <output_directory>/<name>/ in a task
+    directory: 6D_pose for dataset_format bop and instance_segmentation for
+    every other format. Each task directory holds:
+
+    - shards/: the rendered shards in the canonical format of the task (BOP
+      for 6D_pose, COCO for instance_segmentation), the configuration file
+      of the latest generation, and for COCO the merged annotations
+      merged_coco_annotations.json.
+    - dataset_<dataset_format>/: the final dataset created by merge_shards()
+      together with the configuration file used to generate it.
+
     Example:
-        worker = BinPickingWorker("configs/connector_bin_picking_0.4.0_v2.yaml")
+        worker = BinPickingWorker("connector_bin_picking_0.4.0_v2.yaml")
         worker.generate()
         worker.merge_shards(preview=False)
     """
@@ -190,22 +203,47 @@ class BinPickingWorker:
         # nearest-neighbor interpolation for IDs, and derive masks/boxes
         # from the remapped instance maps.
         self._output_base = None
-        coco_info = self._dataset_config.writer.coco.to_dict()
-        coco_licenses = coco_info.pop("licenses")
-        self._writer = CocoWriter(
-            create_output_dir_on_init=False,
-            info=coco_info,
-            licenses=coco_licenses,
-            supercategory_map=supercategory_map,
-            color_file_format=self._dataset_config.writer.image_format,
-            jpg_quality=self._dataset_config.writer.jpg_quality,
-            color_transform=sensor.make_color_transform(
-                self._sensor_config,
-                linear=self._render_config.color_output == "linear",
-            ),
-            metadata_provider=self._scene_provenance,
-            include_camera_metadata=True,
+        color_transform = sensor.make_color_transform(
+            self._sensor_config,
+            linear=self._render_config.color_output == "linear",
         )
+
+        if self._dataset_config.writer.dataset_format == "bop":
+            # BOP requires depth — enable it automatically so the user
+            # only needs to set dataset_format: bop.
+            if not self._render_config.depth:
+                logger.info(
+                    "BOP format selected: enabling depth rendering."
+                )
+                self._render_config = self._render_config.replace(
+                    depth=True
+                )
+            bop_cfg = self._dataset_config.writer.bop
+            self._writer = BopWriter(
+                create_output_dir_on_init=False,
+                depth_scale=bop_cfg.depth_scale,
+                annotation_unit=bop_cfg.annotation_unit,
+                frames_per_chunk=bop_cfg.frames_per_chunk,
+                save_world2cam=bop_cfg.save_world2cam,
+                ignore_dist_thres=bop_cfg.ignore_dist_thres,
+                color_file_format=self._dataset_config.writer.image_format,
+                jpg_quality=self._dataset_config.writer.jpg_quality,
+                color_transform=color_transform,
+            )
+        else:
+            coco_info = self._dataset_config.writer.coco.to_dict()
+            coco_licenses = coco_info.pop("licenses")
+            self._writer = CocoWriter(
+                create_output_dir_on_init=False,
+                info=coco_info,
+                licenses=coco_licenses,
+                supercategory_map=supercategory_map,
+                color_file_format=self._dataset_config.writer.image_format,
+                jpg_quality=self._dataset_config.writer.jpg_quality,
+                color_transform=color_transform,
+                metadata_provider=self._scene_provenance,
+                include_camera_metadata=True,
+            )
 
         # TODO: For RGB-D datasets, enable RenderConfig.depth and reuse
         # blender.postprocessing.add_kinect_azure_noise/add_gaussian_shifts
@@ -509,13 +547,14 @@ class BinPickingWorker:
 
     def get_output_base_directory(self) -> Path:
         """
-        Get the output base directory.
+        Get the task directory that generate() writes to.
 
         Raises:
-            RuntimeError: When the base directory is None
+            RuntimeError: When generate() has not been called.
 
         Returns:
-            Path: The base output directory
+            Path: <output_directory>/<name>/6D_pose for dataset_format bop,
+                otherwise <output_directory>/<name>/instance_segmentation.
         """
         if self._output_base:
             return self._output_base
@@ -1067,10 +1106,21 @@ class BinPickingWorker:
         Generation stops early once the output exceeds
         dataset.writer.max_size_gb.
 
-        The configuration file is saved unchanged to
-        <output_directory>/<name>/config.yaml, headed by a comment with the
-        installed telekinesis-illusion version and the generation time. An
-        existing copy from an earlier run is overwritten.
+        Shards are written to the shards directory of the task directory
+        (see the class description), so COCO and BOP shards of the same
+        dataset name never share a directory. Shards of earlier runs with the
+        same name and task are kept and merged together with the new ones.
+
+        The configuration file is saved unchanged to shards/config.yaml,
+        headed by a comment with the installed telekinesis-illusion version
+        and the generation time. An existing copy from an earlier run is
+        overwritten.
+
+        For BOP, the object models of all shards are written once to
+        shards/models/ (obj_<obj_id>.ply and models_info.json), in the unit
+        of the pose annotations. If shards/models/ exists from an earlier run, the
+        models must be identical, since the poses of its shards refer to
+        them; otherwise a ValueError is raised before any image is rendered.
         """
         shard_size = self._dataset_config.shard.size
         remaining_images = self._dataset_config.num_images
@@ -1078,14 +1128,21 @@ class BinPickingWorker:
         max_output_size_bytes = (
             self._dataset_config.writer.max_size_gb * (1024**3)
         )
+        task = (
+            "6D_pose"
+            if self._dataset_config.writer.dataset_format == "bop"
+            else "instance_segmentation"
+        )
         self._output_base = (
             Path(self._dataset_config.output_directory)
             / self._dataset_config.name
+            / task
         )
+        shards_dir = self._output_base / "shards"
         # The header is a YAML comment, so the copy can be used to rerun the
         # generation as-is.
-        self._output_base.mkdir(parents=True, exist_ok=True)
-        (self._output_base / "config.yaml").write_text(
+        shards_dir.mkdir(parents=True, exist_ok=True)
+        (shards_dir / "config.yaml").write_text(
             f"# Generated with telekinesis-illusion "
             f"{metadata.version('telekinesis-illusion')} on "
             f"{datetime.now().isoformat(timespec='seconds')}\n"
@@ -1094,13 +1151,18 @@ class BinPickingWorker:
         )
 
         try:
+            if self._dataset_config.writer.dataset_format == "bop":
+                # The models exist once the generator is prepared; generate()
+                # reuses that preparation.
+                self._data_generator.prepare()
+                self._write_bop_models(shards_dir / "models")
             for i in range(num_shards):
                 current_shard_size = min(shard_size, remaining_images)
                 shard_name = self._dataset_config.shard.name_template.format(
                     date=datetime.now().strftime("%Y%m%d_%H%M%S"),
                     uuid=uuid4().hex[:8],
                 )
-                shard_dir = self._output_base / shard_name
+                shard_dir = shards_dir / shard_name
                 self._writer.set_output_dir(shard_dir)
 
                 logger.info(
@@ -1132,15 +1194,144 @@ class BinPickingWorker:
         finally:
             self._data_generator.clean_up()
 
+    def _write_bop_models(self, models_dir: Path) -> None:
+        """
+        Write the BOP object model of every prepared model to models_dir.
+
+        Each category ID is one BOP object ID. Its mesh is written in the
+        model frame that the scene_gt.json poses refer to, scaled to
+        dataset.writer.bop.annotation_unit. If models_dir already holds
+        models, nothing is written when they are identical to the current
+        ones.
+
+        Args:
+            models_dir (Path):
+                The models directory shared by all shards.
+
+        Raises:
+            ValueError: If different meshes share a category ID, or
+                models_dir holds different models from an earlier run.
+        """
+        scale = bop_writer.ANNOTATION_SCALES[
+            self._dataset_config.writer.bop.annotation_unit
+        ]
+        meshes = {}
+        mesh_names = {}
+        for model in self._environment.get_models().values():
+            blender_obj = model.get_mesh_object().blender_obj
+            if "category_id" not in blender_obj:
+                continue
+            obj_id = int(blender_obj["category_id"])
+            mesh = blender_obj.data
+            # Instances are linked duplicates that share one mesh.
+            if mesh_names.setdefault(obj_id, mesh.name) != mesh.name:
+                raise ValueError(
+                    f"BOP needs one model per object ID, but the meshes "
+                    f"'{mesh_names[obj_id]}' and '{mesh.name}' share "
+                    f"category ID {obj_id}. Give the models different "
+                    f"category IDs."
+                )
+            if obj_id in meshes:
+                continue
+            mesh.calc_loop_triangles()
+            vertices = np.empty(len(mesh.vertices) * 3)
+            mesh.vertices.foreach_get("co", vertices)
+            normals = np.empty(len(mesh.vertices) * 3)
+            mesh.vertex_normals.foreach_get("vector", normals)
+            faces = np.empty(len(mesh.loop_triangles) * 3, dtype=np.int64)
+            mesh.loop_triangles.foreach_get("vertices", faces)
+            meshes[obj_id] = (
+                vertices.reshape(-1, 3) * scale,
+                normals.reshape(-1, 3),
+                faces.reshape(-1, 3),
+            )
+
+        info_path = models_dir / "models_info.json"
+        if not info_path.exists():
+            bop_writer.write_models(models_dir, meshes)
+            return
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            bop_writer.write_models(temporary_dir, meshes)
+            current_info = bop_writer.load_bop_json(
+                str(Path(temporary_dir) / "models_info.json")
+            )
+        if current_info != bop_writer.load_bop_json(str(info_path)):
+            raise ValueError(
+                f"The models differ from those in {models_dir}, which the "
+                f"existing shards refer to. Use a new dataset name, or keep "
+                f"the models, their scales and category IDs unchanged."
+            )
+
     def merge_shards(self, preview: bool = True) -> None:
         """
         Merge the generated shards and export them in
         dataset.writer.dataset_format.
 
+        The final dataset is written to dataset_<dataset_format>/ in the task
+        directory, next to shards/, together with a copy of shards/config.yaml.
+        BOP shards are merged into one dataset in the BOP format: camera.json,
+        dataset_info.json, the test targets, models/ (from shards/models/)
+        and the train/val/test split directories. dataset_info.json holds
+        the dataset name, the generator version, the creation time, the
+        pose, model and depth units, the category names of the object IDs,
+        and the image and scene counts of each split. COCO shards are merged into
+        shards/merged_coco_annotations.json and then split into
+        train/valid/test in COCO or YOLO format. All formats split with
+        dataset.writer.split_ratios, split_seed and stratify. If the export
+        directory already exists, the user is asked whether to replace it;
+        if not, the export is skipped. With dataset_format None, only the
+        COCO shards are merged and no dataset directory is created.
+
         Args:
             preview (bool):
-                Whether the preview the merged dataset.
+                Whether to preview the merged dataset.
         """
+        dataset_format = self._dataset_config.writer.dataset_format
+        shards_dir = self._output_base / "shards"
+        output_dir = self._output_base / f"dataset_{dataset_format}"
+
+        if dataset_format == "bop":
+            from telekinesis.illusion.dataset.bop_merger import (
+                BopShardMerger,
+            )
+
+            if output_dir.exists() and not self._confirm_overwrite(output_dir):
+                return
+            bop_merger = BopShardMerger(
+                shards_dir,
+                output_dir,
+                frames_per_chunk=(
+                    self._dataset_config.writer.bop.frames_per_chunk
+                ),
+                ratios=self._dataset_config.writer.split_ratios,
+                stratify=self._dataset_config.writer.stratify,
+                seed=self._dataset_config.writer.split_seed,
+                dataset_info={
+                    "name": self._dataset_config.name,
+                    "generator": (
+                        "telekinesis-illusion "
+                        f"{metadata.version('telekinesis-illusion')}"
+                    ),
+                    "date_created": datetime.now().isoformat(
+                        timespec="seconds"
+                    ),
+                    "pose_unit": self._dataset_config.writer.bop.annotation_unit,
+                    "model_unit": self._dataset_config.writer.bop.annotation_unit,
+                    # Depth images multiplied by depth_scale are in mm.
+                    "depth_unit": "mm",
+                    "categories": {
+                        asset.category_id: asset.category_name
+                        for asset in self._environment.get_assets().values()
+                        if asset.category_id is not None
+                    },
+                },
+            )
+            bop_merger.merge()
+            shutil.copy2(shards_dir / "config.yaml", output_dir / "config.yaml")
+            if preview:
+                bop_merger.preview(title=f"{self._dataset_config.name} - BOP")
+            return
+
         # Deferred: pycocotools (and, via CocoShardMerger.preview(), tkinter)
         # aren't available in every Python environment BinPickingWorker gets
         # constructed in (e.g. Blender's bundled Python) - only needed once
@@ -1148,20 +1339,13 @@ class BinPickingWorker:
         from telekinesis.illusion.dataset import CocoShardMerger
         from telekinesis.illusion.dataset.converter import DatasetConverter
 
-        self._merger = CocoShardMerger(str(self._output_base))
+        self._merger = CocoShardMerger(shards_dir)
         self._merger.merge()
 
-        dataset_format = self._dataset_config.writer.dataset_format
         if dataset_format:
-            output_dir = (
-                self._output_base.parent
-                / self._dataset_config.name
-                / f"{dataset_format}_format"
-            )
-
             if not output_dir.exists() or self._confirm_overwrite(output_dir):
                 splitter = DatasetConverter(
-                    merged_dataset_dir=self._output_base,
+                    merged_dataset_dir=shards_dir,
                     output_dir=output_dir,
                     dataset_format=dataset_format,
                     ratios=self._dataset_config.writer.split_ratios,
@@ -1169,9 +1353,18 @@ class BinPickingWorker:
                     seed=self._dataset_config.writer.split_seed,
                 )
                 splitter.split()
+                shutil.copy2(
+                    shards_dir / "config.yaml", output_dir / "config.yaml"
+                )
 
         if preview:
-            self._merger.preview()
+            # Without an export, the merged shards are COCO.
+            self._merger.preview(
+                title=(
+                    f"{self._dataset_config.name} - "
+                    f"{(dataset_format or 'coco').upper()}"
+                )
+            )
 
     def _confirm_overwrite(self, output_dir: Path) -> bool:
         """

@@ -134,9 +134,9 @@ including the known Windows `bpy` shutdown issue.
 
 ## Continue with the examples
 
-- [Flying things](examples/quickstart_flying_things.py) adds randomized model
+- [Flying things](src/telekinesis/illusion/examples/quickstart_object_based_data_generation.py) adds randomized model
   counts, poses, materials, backgrounds, and lights.
-- [Parts in a bin](examples/quickstart_parts_in_bin.py) adds physics and shows
+- [Parts in a bin](src/telekinesis/illusion/examples/quickstart_parts_in_bin.py) adds physics and shows
   explicit preparation before setting a fixed container transform.
 - [YAML-driven bin picking](DEVELOPMENT.md#yaml-driven-bin-picking) covers
   configuration, shards, and export.

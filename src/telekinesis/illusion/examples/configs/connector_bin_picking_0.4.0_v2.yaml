@@ -6,13 +6,13 @@ dataset:
   num_images: 20
   output_directory: output
   shard:
-    size: 100
+    size: 5
     name_template: "shard_{date}_{uuid}"
   writer:
     image_format: JPEG
     jpg_quality: 98
     max_size_gb: 50
-    dataset_format: null
+    dataset_format: bop
     split_ratios: [0.7, 0.2, 0.1]
     split_seed: 42
     stratify: true
@@ -26,6 +26,12 @@ dataset:
         - id: 1
           name: "Project asset license"
           url: ""
+    bop:
+      depth_scale: 0.1 # match xyzibd_val (0.1 mm precision, ~6.5 m range)
+      annotation_unit: mm
+      frames_per_chunk: 5
+      save_world2cam: true
+      ignore_dist_thres: 100.0
 
 # RenderConfig
 renderer:

@@ -8,10 +8,40 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 
 ### Added
 
+- The BOP export (`dataset_format: bop`) writes the complete BOP dataset
+  format, as read by the BOP toolkit. Next to `camera.json` and the
+  `train/`, `val/` and `test/` splits, `dataset_bop/` contains
+  `dataset_info.json` (dataset name, generator version, creation time,
+  units, category names and split sizes), `test_targets_bop19.json`,
+  `test_targets_bop24.json`, `models/` with `models_info.json` and one
+  ASCII `obj_<obj_id>.ply` per object ID, and a `scene_gt_coco.json` in
+  every scene. `BinPickingWorker.generate()` writes the models once per run
+  to `shards/models/`. Different meshes with the same category ID, or
+  models that differ from those of an earlier run into the same dataset,
+  raise a `ValueError` before rendering. `BopShardMerger` takes the extra
+  `dataset_info.json` entries as `dataset_info`.
+- `scene_gt_info.json` entries written by `BopWriter` contain all fields of
+  the BOP format: `bbox_obj`, `px_count_all` and `px_count_valid` in addition
+  to `bbox_visib`, `px_count_visib` and `visib_fract`.
+  `compute_scene_gt_info_entry()` takes the frame's depth image to count
+  pixels with valid depth.
+- The bundled `connector_bin_picking_0.4.0_v2.yaml` stores depth with 0.1 mm
+  precision (`depth_scale: 0.1`), as its comment and the xyzibd reference
+  state; it used 1 mm before.
+- `python -m telekinesis.illusion.examples.view_dataset <dataset_dir>` opens
+  a generated dataset in the built-in viewer. It accepts, for COCO, YOLO and
+  BOP, the exported dataset, a single train/val/test split of it, the
+  `shards/` directory and a single shard, and detects the layout from the
+  directory contents. The viewer shows all images; when the directory holds
+  several splits or shards, a selector shows a single one.
+- The COCO viewer displays YOLO exports (`data.yaml` with `images/<split>`
+  and `labels/<split>`) and their splits, converting segmentation and
+  detection labels to masks and boxes.
 - `BinPickingWorker.generate()` saves the configuration file to
-  `<output_directory>/<name>/config.yaml`, headed by a comment with the
-  installed telekinesis-illusion version and the generation time. The copy can
-  be used to rerun the generation as-is.
+  `shards/config.yaml` in the task directory, headed by a comment with the
+  installed telekinesis-illusion version and the generation time.
+  `merge_shards()` copies it into the exported `dataset_<format>/` directory.
+  The copy can be used to rerun the generation as-is.
 - `Randomizer.add()` appends a randomizer node, matching `Environment.add()`.
   `add_randomizer()` remains as an alias, so existing code keeps working.
 - `ModelConfig.collision_max_vertices` (default `2000`) and the matching
@@ -22,6 +52,85 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 
 ### Changed
 
+- **Breaking:** `shard_viewer.view_coco(dataset_dir, *, title)` detects the
+  layout itself; the `images_subdir` and `annotations_filename` arguments
+  and `detect_dataset_layout()`/`DatasetLayout` are removed. Pass only the
+  directory: `view_coco(path, title=...)`. `CocoShardMerger.preview()` shows
+  the shard directories, with a selector per shard, and no longer requires
+  `merge()` first.
+- **Breaking:** `BopConfig.annotation_unit` defaults to `"mm"`, the unit of
+  the BOP format, instead of `"m"`, and the bundled
+  `connector_bin_picking_0.4.0_v2.yaml` sets `mm`. Pose translations,
+  `cam_t_w2c` and the object models are in millimetres. Set
+  `annotation_unit: m` to keep the old values.
+- **Breaking:** The quickstart examples generate 10 images by default and
+  export a dataset split into train, validation and test (70/20/10):
+  - `quickstart_object_based_data_generation` writes
+    `<output-dir>/simple_object_based_quickstart/` with `shards/` and the
+    YOLO export `dataset_yolo/`.
+  - `quickstart_parts_in_bin` writes
+    `<output-dir>/simple_bin_picking_quickstart/` with `shards/` and the
+    COCO export `dataset_coco/`.
+
+  `--output-dir` now names the directory the dataset directory is created
+  in (default `output`) instead of the shard directory; results are no
+  longer written to `output/synthetic_data_<timestamp>_<id>/`. Each run adds
+  a shard and rebuilds the export from all shards. At least three images
+  are needed for the split.
+- Viewer windows opened by the quickstarts and by
+  `BinPickingWorker.merge_shards()` are titled `<dataset name> - <FORMAT>`,
+  for example `simple_object_based_quickstart - YOLO`.
+  `CocoShardMerger.preview()` and `BopShardMerger.preview()` take an
+  optional `title`.
+- **Breaking:** The BOP export (`dataset_format: bop`) is split into train,
+  validation and test like the COCO and YOLO exports. `dataset_bop/` holds
+  `camera.json`, `config.yaml` and the split directories `train/`, `val/`
+  and `test/`, each with its own chunk directories numbered from `000000`;
+  chunk directories are no longer written to the root of `dataset_bop/`.
+  The split uses `dataset.writer.split_ratios`, `split_seed` and
+  `stratify`; stratification uses each frame's most frequent object ID.
+  `BopShardMerger` takes the matching `ratios`, `stratify` and `seed`
+  arguments. Like the COCO and YOLO exports, `merge_shards()` asks before
+  replacing an existing `dataset_bop/`.
+  Migration: read chunks from `dataset_bop/<split>/` instead of
+  `dataset_bop/`; `camera.json` stays at the root. To build README images
+  with `scripts/generate_bop_readme_images.py`, pass a BOP shard directory
+  (`6D_pose/shards/<shard>`) instead of `dataset_bop/`.
+- **Breaking:** `BinPickingWorker` writes each dataset into a task directory
+  per canonical shard format, so changing `dataset_format` without changing
+  the dataset name no longer mixes COCO and BOP shards in one merge:
+  - `dataset_format` `null`, `coco` or `yolo`:
+    `<output_directory>/<name>/instance_segmentation/` with `shards/` (COCO
+    shards and `merged_coco_annotations.json`) and the exports
+    `dataset_coco/` or `dataset_yolo/`.
+  - `dataset_format: bop`: `<output_directory>/<name>/6D_pose/` with
+    `shards/` (BOP shards) and the merged dataset `dataset_bop/`.
+
+  Old → new locations: shards `<name>/shard_*` → `<name>/<task>/shards/shard_*`;
+  `<name>/merged_coco_annotations.json` →
+  `<name>/instance_segmentation/shards/merged_coco_annotations.json`;
+  `<name>/coco_format/` and `<name>/yolo_format/` →
+  `<name>/instance_segmentation/dataset_coco/` and `dataset_yolo/`;
+  To keep adding shards to a dataset created by an earlier version, move its
+  shard directories into the matching `shards/` directory.
+  `get_output_base_directory()` returns the task directory.
+- The examples and their YAML configs are included in the installed package,
+  so they run without a Git checkout. Run them from any directory with
+  `python -m telekinesis.illusion.examples.<name>`, for example
+  `python -m telekinesis.illusion.examples.quickstart_parts_in_bin`. In the
+  repository they moved:
+  - `examples/quickstart_object_based_data_generation.py`,
+    `examples/quickstart_parts_in_bin.py` and
+    `examples/generate_synthetic_data_with_bin_picking_worker.py` →
+    `src/telekinesis/illusion/examples/`
+  - `configs/connector_bin_picking_0.4.0_v2.yaml` and
+    `configs/gearwheel_bin_picking_0.4.0_v1.yaml` →
+    `src/telekinesis/illusion/examples/configs/`
+
+  Replace `python examples/<name>.py` with the `python -m` command above, and
+  update `--config-file` paths that point at the old `configs/` location. The
+  bin-picking worker example uses the bundled
+  `connector_bin_picking_0.4.0_v2.yaml` when `--config-file` is omitted.
 - `CONVEX_HULL` models collide with the convex hull of their mesh vertices,
   reduced to at most `collision_max_vertices` evenly spread hull vertices, in
   the physics simulation and in collision-free placement. Bullet's cost grows
@@ -43,6 +152,12 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 
 ### Fixed
 
+- The BOP viewer shows all frames of the given directory instead of only the
+  first chunk, which for a merged dataset was the small `test` split. When
+  the chunks belong to several splits (`dataset_bop/`) or shards
+  (`shards/`), the selector above the viewer restricts the view to one of
+  them; "All" is selected initially. The depth of each frame is scaled with
+  that frame's own `depth_scale`.
 - The "completely inside" collision check uses world-space normals, so it is
   also correct for objects with a parent.
 - `MaterialRandomizer` accepts textured material choices (mappings with a
