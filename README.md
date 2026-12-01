@@ -111,7 +111,7 @@ The examples default to CUDA (`--device CUDA`); pass `--device CPU` to select
 CPU rendering:
 
 > [!NOTE]
-> On macOS, launching an example for the first time can take a long time.
+> On macOS, launching an example for the first time can take a few minutes depending on the hardware (3-5 mins.).
 
 > [!NOTE]
 > Make sure that the previously created Conda environment is activated in the terminal where you intend to run the examples: `conda activate telekinesis-illusion`. 
