@@ -556,11 +556,14 @@ class BopWriter(Writer):
                     mask_name = f"{fid:06d}_{gt_index:06d}.png"
                     save_mask(str(chunk_dir / "mask" / mask_name), mask)
                     save_mask(str(chunk_dir / "mask_visib" / mask_name), mask)
-                    frame_gt_info.append(compute_scene_gt_info_entry(mask, mask))
+                    frame_gt_info.append(
+                        compute_scene_gt_info_entry(mask, mask, depth)
+                    )
                 else:
                     frame_gt_info.append(compute_scene_gt_info_entry(
                         np.zeros_like(segmap, dtype=np.uint8),
                         np.zeros_like(segmap, dtype=np.uint8),
+                        depth,
                     ))
 
                 gt_index += 1

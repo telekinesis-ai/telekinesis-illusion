@@ -27,6 +27,7 @@ import tkinter as tk
 import tkinter.ttk as ttk
 from pathlib import Path
 from tkinter import filedialog, messagebox
+from collections.abc import Sequence
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -160,32 +161,41 @@ def _draw_scale_bar(
 # ------------------------------------------------------------------
 
 class BopData:
-    """Load and iterate over a single BOP chunk directory."""
+    """Load and iterate over the frames of one or more BOP chunk directories.
 
-    def __init__(self, chunk_dir: str) -> None:
-        self.chunk_dir = Path(chunk_dir)
-        gt_path = self.chunk_dir / "scene_gt.json"
-        cam_path = self.chunk_dir / "scene_camera.json"
-        if not gt_path.exists():
-            raise FileNotFoundError(f"scene_gt.json not found in {chunk_dir}")
-        self.scene_gt: Dict[int, list] = _load_json(gt_path, keys_to_int=True)
-        self.scene_camera: Dict[int, dict] = (
-            _load_json(cam_path, keys_to_int=True) if cam_path.exists() else {}
-        )
-        self.frame_ids = sorted(self.scene_gt.keys())
-        if not self.frame_ids:
-            raise ValueError(f"No frames in {gt_path}")
+    Frames are ordered by chunk, in the given chunk order, and by frame ID
+    within a chunk. Navigation wraps around at both ends.
+    """
+
+    def __init__(self, chunk_dirs: Sequence[str | os.PathLike]) -> None:
+        self.scene_gt: Dict[Path, Dict[int, list]] = {}
+        self.scene_camera: Dict[Path, Dict[int, dict]] = {}
+        # Every frame as (chunk directory, frame ID within that chunk).
+        self.frames: List[Tuple[Path, int]] = []
+        for chunk_dir in map(Path, chunk_dirs):
+            gt_path = chunk_dir / "scene_gt.json"
+            cam_path = chunk_dir / "scene_camera.json"
+            if not gt_path.exists():
+                raise FileNotFoundError(f"scene_gt.json not found in {chunk_dir}")
+            self.scene_gt[chunk_dir] = _load_json(gt_path, keys_to_int=True)
+            self.scene_camera[chunk_dir] = (
+                _load_json(cam_path, keys_to_int=True) if cam_path.exists() else {}
+            )
+            self.frames.extend(
+                (chunk_dir, fid) for fid in sorted(self.scene_gt[chunk_dir])
+            )
+        if not self.frames:
+            raise ValueError(f"No frames in {[str(c) for c in chunk_dirs]}")
 
         self._idx = 0
 
-        first_cam = next(iter(self.scene_camera.values()), {})
-        self.depth_scale = first_cam.get("depth_scale", 1.0)
-
-        # Collect unique obj_ids for colouring.
+        # Collect unique obj_ids for colouring, so colours stay the same
+        # across chunks.
         all_ids: set = set()
-        for gts in self.scene_gt.values():
-            for gt in gts:
-                all_ids.add(gt["obj_id"])
+        for chunk_gt in self.scene_gt.values():
+            for gts in chunk_gt.values():
+                for gt in gts:
+                    all_ids.add(gt["obj_id"])
         self.obj_ids = sorted(all_ids)
         palette = _prepare_colors(len(self.obj_ids))
         self.id_to_color: Dict[int, Tuple[int, int, int]] = dict(
@@ -193,20 +203,31 @@ class BopData:
         )
 
     @property
+    def chunk_dir(self) -> Path:
+        """Chunk directory of the current frame."""
+        return self.frames[self._idx][0]
+
+    @property
     def frame_id(self) -> int:
-        return self.frame_ids[self._idx]
+        """Frame ID of the current frame within its chunk."""
+        return self.frames[self._idx][1]
+
+    @property
+    def camera(self) -> dict:
+        """scene_camera.json entry of the current frame, empty if missing."""
+        return self.scene_camera[self.chunk_dir].get(self.frame_id, {})
 
     def next(self) -> int:
-        self._idx = (self._idx + 1) % len(self.frame_ids)
+        self._idx = (self._idx + 1) % len(self.frames)
         return self.frame_id
 
     def prev(self) -> int:
-        self._idx = (self._idx - 1) % len(self.frame_ids)
+        self._idx = (self._idx - 1) % len(self.frames)
         return self.frame_id
 
     @property
     def position_label(self) -> str:
-        return f"{self._idx + 1}/{len(self.frame_ids)}"
+        return f"{self._idx + 1}/{len(self.frames)}"
 
     def _find_rgb(self, fid: int) -> Optional[Path]:
         rgb_dir = self.chunk_dir / "rgb"
@@ -223,7 +244,9 @@ class BopData:
         p = depth_dir / f"{fid:06d}.png"
         return p if p.exists() else None
 
-    def load_frame(self, fid: int) -> dict:
+    def load_frame(self) -> dict:
+        """Load the images, masks and annotations of the current frame."""
+        fid = self.frame_id
         result: dict = {"frame_id": fid}
 
         rgb_path = self._find_rgb(fid)
@@ -234,13 +257,15 @@ class BopData:
         if depth_path:
             depth_raw = np.array(Image.open(depth_path))
             result["depth_raw"] = depth_raw
-            depth_vis, lo, hi = _colorise_depth(depth_raw, self.depth_scale)
+            depth_vis, lo, hi = _colorise_depth(
+                depth_raw, self.camera.get("depth_scale", 1.0)
+            )
             result["depth_vis"] = depth_vis
             result["depth_lo"] = lo
             result["depth_hi"] = hi
 
         masks: List[Optional[np.ndarray]] = []
-        gts = self.scene_gt.get(fid, [])
+        gts = self.scene_gt[self.chunk_dir].get(fid, [])
         for gt_idx in range(len(gts)):
             mask_path = (
                 self.chunk_dir / "mask_visib" / f"{fid:06d}_{gt_idx:06d}.png"
@@ -329,7 +354,7 @@ class _ZoomCanvas:
 # ------------------------------------------------------------------
 
 class BopViewer:
-    """Tkinter viewer for a BOP chunk."""
+    """Tkinter viewer for the frames of one or more BOP chunks."""
 
     def __init__(self, root: tk.Tk, data: BopData) -> None:
         self.root = root
@@ -398,8 +423,10 @@ class BopViewer:
         root.bind("<0>", lambda _: self._reset_zoom())
 
         self._composed: Optional[Image.Image] = None
-        # Delay first draw until canvas is mapped and has a real size.
-        root.after(50, self._refresh)
+        # Delay first draw until canvas is mapped and has a real size. The
+        # split/shard selector of view_bop can replace this viewer earlier.
+        first_draw = root.after(50, self._refresh)
+        body.bind("<Destroy>", lambda _event: root.after_cancel(first_draw))
 
     # Navigation & toggles
 
@@ -484,7 +511,7 @@ class BopViewer:
     def _refresh(self) -> None:
         self.mask_alpha = self._mask_slider.get()
         fid = self.data.frame_id
-        frame = self.data.load_frame(fid)
+        frame = self.data.load_frame()
 
         rgb_img = self._compose_rgb(frame)
         depth_img = self._compose_depth(frame)
@@ -509,11 +536,11 @@ class BopViewer:
         self._info_text.config(state=tk.NORMAL)
         self._info_text.delete("1.0", tk.END)
         lines = [
-            f"chunk: {self.data.chunk_dir.name}",
+            f"chunk: {self.data.chunk_dir.parent.name}/{self.data.chunk_dir.name}",
             f"frame: {fid:06d}",
             "",
         ]
-        cam = self.data.scene_camera.get(fid, {})
+        cam = self.data.camera
         if cam:
             lines.append(f"depth_scale: {cam.get('depth_scale', '?')}")
             K = cam.get("cam_K")
@@ -570,7 +597,14 @@ def view_bop(
     *,
     title: str = "BOP Viewer",
 ) -> None:
-    """Launch the BOP viewer for the first chunk found under *dataset_dir*."""
+    """Launch the BOP viewer for all frames found under *dataset_dir*.
+
+    *dataset_dir* can be a chunk directory, a directory of chunks such as a
+    shard or a split, or a directory of such directories, such as the merged
+    dataset with its train, val and test splits or the shards directory.
+    The viewer opens with all frames. When the chunks belong to several
+    splits or shards, a selector restricts the view to one of them.
+    """
     root_path = Path(dataset_dir)
     chunks = find_bop_chunks(root_path)
 
@@ -586,33 +620,36 @@ def view_bop(
         root.destroy()
         raise FileNotFoundError(f"No BOP chunks found under {root_path}")
 
-    if len(chunks) > 1:
+    # Chunks of each split or shard, keyed by its directory name.
+    chunks_by_group: Dict[str, List[Path]] = {}
+    for chunk in chunks:
+        chunks_by_group.setdefault(chunk.parent.name, []).append(chunk)
+
+    if len(chunks_by_group) > 1:
+        all_label = f"All ({len(chunks_by_group)} splits/shards)"
         selector_frame = ttk.Frame(root)
         selector_frame.pack(side=tk.TOP, fill=tk.X)
-        ttk.Label(selector_frame, text="Chunk:").pack(side=tk.LEFT, padx=4)
-        chunk_var = tk.StringVar(value=str(chunks[0]))
+        ttk.Label(selector_frame, text="Show:").pack(side=tk.LEFT, padx=4)
+        group_var = tk.StringVar(value=all_label)
         combo = ttk.Combobox(
             selector_frame,
-            textvariable=chunk_var,
-            values=[str(c) for c in chunks],
+            textvariable=group_var,
+            values=[all_label, *chunks_by_group],
             state="readonly",
             width=60,
         )
         combo.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=4)
 
-        viewer_holder: List[Optional[BopViewer]] = [None]
-
-        def _load_chunk(_event=None) -> None:
+        def _load_group(_event=None) -> None:
             for w in root.winfo_children():
                 if w is not selector_frame:
                     w.destroy()
-            data = BopData(chunk_var.get())
-            viewer_holder[0] = BopViewer(root, data)
+            selected = chunks_by_group.get(group_var.get(), chunks)
+            BopViewer(root, BopData(selected))
 
-        combo.bind("<<ComboboxSelected>>", _load_chunk)
-        _load_chunk()
+        combo.bind("<<ComboboxSelected>>", _load_group)
+        _load_group()
     else:
-        data = BopData(str(chunks[0]))
-        BopViewer(root, data)
+        BopViewer(root, BopData(chunks))
 
     root.mainloop()

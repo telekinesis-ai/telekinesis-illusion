@@ -278,9 +278,20 @@ category IDs and names are required across those runs.
 combines shard annotations into `merged_coco_annotations.json`, assigns unique
 image and annotation IDs, updates image paths, and validates category mappings.
 [DatasetConverter](src/telekinesis/illusion/dataset/converter.py) then creates
-train/validation/test splits in COCO or YOLO format. These operations consume
+train/validation/test splits in COCO or YOLO format.
+[BopShardMerger](src/telekinesis/illusion/dataset/bop_merger.py) merges BOP
+shards and splits their frames into `train/`, `val/` and `test/` BOP split
+directories in one pass. Both exporters share the split assignment
+(`assign_splits` in `converter.py`), so `split_ratios`, `split_seed` and
+`stratify` behave the same for every format. These operations consume
 the generated files rather than live scene state. Shard accumulation can use
 `dataset.writer.dataset_format: null`, with format export performed after generation.
+
+The worker keeps shards of different canonical formats apart: COCO shards
+and their `coco`/`yolo` exports live under `<name>/instance_segmentation/`,
+BOP shards and the merged BOP dataset under `<name>/6D_pose/`. Each task
+directory has a `shards/` directory and one `dataset_<format>/` directory per
+export, so changing `dataset_format` never mixes shard formats in one merge.
 
 ## Blender integration and supporting modules
 

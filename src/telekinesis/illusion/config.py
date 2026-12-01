@@ -2550,9 +2550,10 @@ class BopConfig(BaseConfig):
     Attributes:
         depth_scale: Factor to multiply uint16 depth values by to get
             depth in mm. Default 1.0 gives 1 mm precision and 65.535 m range.
-        annotation_unit: Unit for pose annotations, one of
-            :data:`ANNOTATION_UNITS`. Default ``"m"`` keeps annotations in
-            metres, matching the Blender / illusion coordinate convention.
+        annotation_unit: Unit of the pose translations and the object
+            models, one of :data:`ANNOTATION_UNITS`. The default ``"mm"`` is
+            the unit of the BOP format; other units keep poses and models
+            consistent but deviate from it.
         frames_per_chunk: Number of frames per BOP chunk directory.
         save_world2cam: Whether to include ``cam_R_w2c`` and ``cam_t_w2c``
             in ``scene_camera.json``.
@@ -2560,11 +2561,11 @@ class BopConfig(BaseConfig):
             object; farther objects are excluded from annotations.
 
     Example:
-        bop_config = BopConfig(annotation_unit="m", frames_per_chunk=500)
+        bop_config = BopConfig(annotation_unit="mm", frames_per_chunk=500)
     """
 
     depth_scale: float = 1.0
-    annotation_unit: str = "m"
+    annotation_unit: str = "mm"
     frames_per_chunk: int = 1000
     save_world2cam: bool = True
     ignore_dist_thres: float = 100.0
@@ -2636,10 +2637,11 @@ class WriterConfig(BaseConfig):
         dataset_format: Format the merged dataset is exported to, one of
             :data:`DATASET_FORMATS`. ``None`` only merges the shards.
         split_ratios: Train, validation and test fractions of the export,
-            summing to 1.
+            summing to 1. Applies to every export format.
         split_seed: Seed of the export split.
         stratify: Whether the export split keeps the category distribution
-            in every subset.
+            in every subset. Images are stratified by their most frequent
+            category (COCO, YOLO) or object ID (BOP).
         coco: Info and licenses of the written COCO annotations.
         bop: BOP format settings (depth scale, annotation unit, chunking).
 

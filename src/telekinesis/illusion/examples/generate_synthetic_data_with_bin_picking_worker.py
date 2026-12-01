@@ -19,7 +19,7 @@ def main(argv: Sequence[str] = ()) -> None:
         "--config_file",
         type=Path,
         default=(
-            Path(__file__).resolve().parents[1]
+            Path(__file__).resolve().parent
             / "configs"
             / "connector_bin_picking_0.4.0_v2.yaml"
         ),

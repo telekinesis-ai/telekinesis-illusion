@@ -119,11 +119,17 @@ class CocoShardMerger:
         )
         return output_path
 
-    def preview(self) -> None:
-        """Open the merged dataset in the COCO viewer.
+    def preview(self, title: str = "Merged Dataset Preview") -> None:
+        """Open all shards in the COCO viewer.
 
-        Must be called after :meth:`merge` so that the merged annotation file
-        exists.
+        The viewer opens with the images of all shards; a selector restricts
+        the view to a single shard.
+
+        Args:
+            title: Title of the viewer window.
+
+        Raises:
+            FileNotFoundError: If the shards directory contains no shard.
         """
         # Deferred: shard_viewer needs tkinter, which isn't available in
         # every Python environment this module gets imported into (e.g.
@@ -131,19 +137,7 @@ class CocoShardMerger:
         # actually called.
         from telekinesis.illusion.viewer.shard_viewer import view_coco
 
-        annotation_path = self._shards_dir / MERGED_ANNOTATION_FILENAME
-        if not annotation_path.exists():
-            raise FileNotFoundError(
-                f"Merged annotation file not found: {annotation_path}. "
-                "Call merge() first."
-            )
-
-        view_coco(
-            self._shards_dir,
-            images_subdir=None,
-            annotations_filename=MERGED_ANNOTATION_FILENAME,
-            title="Merged Dataset Preview",
-        )
+        view_coco(self._shards_dir, title=title)
 
     # ------------------------------------------------------------------
     # Private helpers

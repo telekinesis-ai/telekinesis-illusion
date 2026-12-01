@@ -114,9 +114,17 @@ def _validate_bop_scene(scene_dir: Path, num_frames: int, objects_per_frame: int
             assert "obj_id" in entry
 
         for gi, info in enumerate(gt_info[fid]):
-            assert "bbox_visib" in info
-            assert "px_count_visib" in info
-            assert "visib_fract" in info
+            assert set(info) == {
+                "bbox_obj",
+                "bbox_visib",
+                "px_count_all",
+                "px_count_valid",
+                "px_count_visib",
+                "visib_fract",
+            }
+            assert len(info["bbox_obj"]) == 4
+            assert info["px_count_visib"] <= info["px_count_all"]
+            assert info["px_count_valid"] <= info["px_count_all"]
 
             bbox = info["bbox_visib"]
             assert len(bbox) == 4
@@ -201,11 +209,19 @@ class TestBopWriter:
             assert len(gt[fid]) == len(gt_info[fid])
 
 
+def _merged_split_chunks(merged_dir: Path) -> dict[str, list[Path]]:
+    """Return the sorted chunk directories of each split of a merged dataset."""
+    return {
+        split: sorted(d for d in (merged_dir / split).iterdir() if d.is_dir())
+        for split in ("train", "val", "test")
+    }
+
+
 class TestBopShardMerger:
-    """Tests for BopShardMerger preserving scene_gt_info.json across merge."""
+    """Tests for BopShardMerger splitting shards into train/val/test."""
 
     def test_merge_preserves_gt_info(self, tmp_path):
-        """Merged dataset contains scene_gt_info.json with correct content."""
+        """Every split chunk contains scene_gt_info.json with correct content."""
         dataset_dir = tmp_path / "dataset"
         objects_per_frame = 2
 
@@ -224,13 +240,24 @@ class TestBopShardMerger:
         merged_dir = merger.merge()
 
         assert (merged_dir / "camera.json").exists()
+        assert not (merged_dir / "000000").exists()
 
-        chunk_dir = merged_dir / "000000"
+        total_frames = 0
+        for split, chunks in _merged_split_chunks(merged_dir).items():
+            assert [c.name for c in chunks] == ["000000"], split
+            num_frames = len(
+                load_bop_json(str(chunks[0] / "scene_gt.json"), keys_to_int=True)
+            )
+            assert num_frames > 0
+            _validate_bop_scene(
+                chunks[0], num_frames=num_frames, objects_per_frame=objects_per_frame,
+            )
+            total_frames += num_frames
         # 2 shards × 2 frames = 4 total frames.
-        _validate_bop_scene(chunk_dir, num_frames=4, objects_per_frame=objects_per_frame)
+        assert total_frames == 4
 
     def test_merge_renumbers_frames_across_chunks(self, tmp_path):
-        """Frames are correctly renumbered when shards merge into new chunks."""
+        """Frames are renumbered contiguously into chunks within each split."""
         dataset_dir = tmp_path / "dataset"
         frames_per_chunk = 2
 
@@ -247,15 +274,52 @@ class TestBopShardMerger:
         merger = BopShardMerger(str(dataset_dir), frames_per_chunk=frames_per_chunk)
         merged_dir = merger.merge()
 
-        # 2 shards × 3 frames = 6 frames, chunks of 2 → 3 chunks.
-        for chunk_idx in range(3):
-            chunk_dir = merged_dir / f"{chunk_idx:06d}"
-            _validate_bop_scene(chunk_dir, num_frames=2, objects_per_frame=1)
+        total_frames = 0
+        for split, chunks in _merged_split_chunks(merged_dir).items():
+            split_frames = 0
+            for chunk_idx, chunk_dir in enumerate(chunks):
+                assert chunk_dir.name == f"{chunk_idx:06d}", split
+                num_frames = len(
+                    load_bop_json(str(chunk_dir / "scene_gt.json"), keys_to_int=True)
+                )
+                # Only the last chunk of a split may be partially filled.
+                if chunk_idx < len(chunks) - 1:
+                    assert num_frames == frames_per_chunk, split
+                else:
+                    assert 0 < num_frames <= frames_per_chunk, split
+                _validate_bop_scene(chunk_dir, num_frames=num_frames, objects_per_frame=1)
+                assert len(list((chunk_dir / "rgb").iterdir())) == num_frames
+                split_frames += num_frames
+            total_frames += split_frames
+        # 2 shards × 3 frames = 6 frames.
+        assert total_frames == 6
+
+    def test_merge_split_is_deterministic(self, tmp_path):
+        """The same shards and seed give the same split."""
+        dataset_dir = tmp_path / "dataset"
+        result = _make_render_result(num_frames=10, objects_per_frame=1, seed=3)
+        BopWriter(output_dir=str(dataset_dir / "shard_00"), frames_per_chunk=1000).write(result)
+
+        # Frame images are random, so equal bytes mean equal assignments.
+        split_images = []
+        for run in range(2):
+            merged_dir = BopShardMerger(
+                str(dataset_dir), tmp_path / f"merged_{run}", seed=7,
+            ).merge()
+            split_images.append({
+                split: [
+                    image.read_bytes()
+                    for chunk in chunks
+                    for image in sorted((chunk / "rgb").iterdir())
+                ]
+                for split, chunks in _merged_split_chunks(merged_dir).items()
+            })
+        assert split_images[0] == split_images[1]
 
     def test_merge_without_gt_info_still_works(self, tmp_path):
         """Merger gracefully handles shards that lack scene_gt_info.json."""
         dataset_dir = tmp_path / "dataset"
-        result = _make_render_result(num_frames=2, objects_per_frame=1, seed=0)
+        result = _make_render_result(num_frames=4, objects_per_frame=1, seed=0)
         writer = BopWriter(
             output_dir=str(dataset_dir / "shard_00"),
             frames_per_chunk=1000,
@@ -270,6 +334,7 @@ class TestBopShardMerger:
         merged_dir = merger.merge()
 
         # Merge succeeds; scene_gt_info.json is absent from merged output.
-        chunk_dir = merged_dir / "000000"
-        assert (chunk_dir / "scene_gt.json").exists()
-        assert not (chunk_dir / "scene_gt_info.json").exists()
+        for chunks in _merged_split_chunks(merged_dir).values():
+            for chunk_dir in chunks:
+                assert (chunk_dir / "scene_gt.json").exists()
+                assert not (chunk_dir / "scene_gt_info.json").exists()

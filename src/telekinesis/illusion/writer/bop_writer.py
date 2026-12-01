@@ -8,12 +8,15 @@ See https://bop.felk.cvut.cz/datasets/ for the format specification.
 """
 
 import json
+import math
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Dict, List, Union
 
 import cv2
 import numpy as np
+from scipy import spatial
 
 # Maps annotation_unit names to the scale factor applied to metres.
 ANNOTATION_SCALES: Dict[str, float] = {
@@ -77,26 +80,43 @@ def compute_scene_gt_entry(
 def compute_scene_gt_info_entry(
     mask: np.ndarray,
     mask_visib: np.ndarray,
+    depth: np.ndarray,
 ) -> Dict[str, Any]:
     """Build one ``scene_gt_info.json`` entry from full and visible masks.
 
-    Returns a dict with ``bbox_visib`` (``[x, y, w, h]``),
-    ``px_count_visib`` and ``visib_fract``.
+    Args:
+        mask: Binary mask of the full object silhouette.
+        mask_visib: Binary mask of the visible part of the object.
+        depth: Depth image of the frame; pixels with depth greater than 0
+            have a valid depth.
+
+    Returns:
+        A dict with ``bbox_obj`` and ``bbox_visib`` (``[x, y, w, h]`` of the
+        full and visible mask, ``[0, 0, 0, 0]`` for an empty mask),
+        ``px_count_all`` (full-mask pixels), ``px_count_valid`` (full-mask
+        pixels with valid depth), ``px_count_visib`` (visible pixels) and
+        ``visib_fract`` (``px_count_visib / px_count_all``, 0 for an empty
+        mask).
     """
     px_all = int(mask.sum())
     px_visib = int(mask_visib.sum())
     visib_fract = float(px_visib / px_all) if px_all > 0 else 0.0
 
-    ys, xs = np.where(mask_visib)
-    if len(xs) > 0:
-        x_min, x_max = int(xs.min()), int(xs.max())
-        y_min, y_max = int(ys.min()), int(ys.max())
-        bbox = [x_min, y_min, x_max - x_min + 1, y_max - y_min + 1]
-    else:
-        bbox = [0, 0, 0, 0]
+    bboxes = []
+    for binary_mask in (mask, mask_visib):
+        ys, xs = np.where(binary_mask)
+        if len(xs) > 0:
+            x_min, x_max = int(xs.min()), int(xs.max())
+            y_min, y_max = int(ys.min()), int(ys.max())
+            bboxes.append([x_min, y_min, x_max - x_min + 1, y_max - y_min + 1])
+        else:
+            bboxes.append([0, 0, 0, 0])
 
     return {
-        "bbox_visib": bbox,
+        "bbox_obj": bboxes[0],
+        "bbox_visib": bboxes[1],
+        "px_count_all": px_all,
+        "px_count_valid": int(np.logical_and(mask, depth > 0).sum()),
         "px_count_visib": px_visib,
         "visib_fract": visib_fract,
     }
@@ -167,8 +187,10 @@ def save_rgb(
 def save_bop_json(path: str, content: Any) -> None:
     """Write a JSON file in the BOP toolkit style.
 
-    Integer dict keys are written in ascending order so that frame-indexed
-    files (``scene_gt.json``, ``scene_camera.json``) are human-readable.
+    Dict entries are written one per line with integer keys in ascending
+    order, so that frame-indexed files (``scene_gt.json``,
+    ``scene_camera.json``) are human-readable. List elements, such as test
+    targets, are also written one per line.
     """
     with open(path, "w", encoding="utf-8") as fh:
         if isinstance(content, dict):
@@ -183,6 +205,12 @@ def save_bop_json(path: str, content: Any) -> None:
                     f'  "{key}": {json.dumps(value, sort_keys=True)}{trailing}\n'
                 )
             fh.write("}\n")
+        elif isinstance(content, list):
+            fh.write("[\n")
+            for idx, value in enumerate(content):
+                trailing = "," if idx < len(content) - 1 else ""
+                fh.write(f"  {json.dumps(value, sort_keys=True)}{trailing}\n")
+            fh.write("]\n")
         else:
             json.dump(content, fh, sort_keys=True, indent=2)
             fh.write("\n")
@@ -218,3 +246,85 @@ def write_camera_json(
         "width": width,
     }
     save_bop_json(path, camera)
+
+
+# ------------------------------------------------------------------
+# Object models
+# ------------------------------------------------------------------
+
+def write_models(
+    models_dir: str | os.PathLike,
+    meshes: Mapping[int, tuple[np.ndarray, np.ndarray, np.ndarray]],
+) -> Dict[int, Dict[str, float]]:
+    """Write BOP object models and ``models_info.json`` to ``models_dir``.
+
+    Each model is written as ``obj_{obj_id:06d}.ply`` in ASCII PLY format
+    with vertex normals and triangle faces, as read by the BOP toolkit.
+    ``models_info.json`` holds the 3D bounding box (``min_x``, ``min_y``,
+    ``min_z``, ``size_x``, ``size_y``, ``size_z``) and the ``diameter``,
+    the largest distance between any two vertices, of every model. All
+    values are in the unit of the given vertices.
+
+    Args:
+        models_dir: Directory the models are written to. It is created if
+            it does not exist; existing files with the same names are
+            replaced.
+        meshes: Vertices (N x 3), vertex normals (N x 3) and triangle
+            vertex indices (M x 3) of each model, keyed by object ID. The
+            vertices are in the model frame that the poses in
+            ``scene_gt.json`` refer to.
+
+    Returns:
+        The written ``models_info.json`` content, keyed by object ID.
+    """
+    models_dir = Path(models_dir)
+    models_dir.mkdir(parents=True, exist_ok=True)
+    models_info: Dict[int, Dict[str, float]] = {}
+    for obj_id, (vertices, normals, faces) in sorted(meshes.items()):
+        vertices = np.asarray(vertices, dtype=np.float64)
+        faces = np.asarray(faces, dtype=np.int64)
+        with open(
+            models_dir / f"obj_{obj_id:06d}.ply", "w", encoding="utf-8"
+        ) as fh:
+            fh.write(
+                "ply\nformat ascii 1.0\n"
+                f"element vertex {len(vertices)}\n"
+                "property float x\nproperty float y\nproperty float z\n"
+                "property float nx\nproperty float ny\nproperty float nz\n"
+                f"element face {len(faces)}\n"
+                "property list uchar int vertex_indices\n"
+                "end_header\n"
+            )
+            np.savetxt(fh, np.hstack([vertices, normals]), fmt="%.6f")
+            np.savetxt(
+                fh,
+                np.hstack([np.full((len(faces), 1), 3), faces]),
+                fmt="%d",
+            )
+
+        # The farthest pair of vertices lies on the convex hull, which has
+        # far fewer vertices than the mesh. A flat mesh has no hull, so all
+        # of its vertices are compared.
+        try:
+            candidates = vertices[spatial.ConvexHull(vertices).vertices]
+        except spatial.QhullError:
+            candidates = vertices
+        diameter = max(
+            spatial.distance.cdist(chunk, candidates).max()
+            for chunk in np.array_split(
+                candidates, math.ceil(len(candidates) / 1000)
+            )
+        )
+        bb_min = vertices.min(axis=0)
+        bb_size = vertices.max(axis=0) - bb_min
+        models_info[obj_id] = {
+            "diameter": float(diameter),
+            "min_x": float(bb_min[0]),
+            "min_y": float(bb_min[1]),
+            "min_z": float(bb_min[2]),
+            "size_x": float(bb_size[0]),
+            "size_y": float(bb_size[1]),
+            "size_z": float(bb_size[2]),
+        }
+    save_bop_json(str(models_dir / "models_info.json"), models_info)
+    return models_info

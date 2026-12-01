@@ -1,23 +1,26 @@
-"""Generate README images from a merged BOP dataset.
+"""Generate README images from a BOP shard.
 
 For each selected frame, produces three images:
   - bop_synth_NNN.webp   — raw synthetic RGB
   - bop_seg_NNN.webp     — RGB with coloured instance masks and ID labels
   - bop_depth_NNN.webp   — colourised depth map with a metre-scale bar
 
+The input is a single BOP shard directory, which holds camera.json and the
+chunk directories, for example output/my_dataset/6D_pose/shards/<shard>.
+
 Usage:
-    python scripts/generate_bop_readme_images.py <merged_dir> [options]
+    python scripts/generate_bop_readme_images.py <shard_dir> [options]
 
 Examples:
-    # Auto-pick 5 frames with the most objects:
-    python scripts/generate_bop_readme_images.py output/my_dataset/merged
+    # Auto-pick 4 frames with the most objects:
+    python scripts/generate_bop_readme_images.py output/my_dataset/6D_pose/shards/<shard>
 
     # Choose specific frames (chunk:frame):
-    python scripts/generate_bop_readme_images.py output/my_dataset/merged \
-        --frames 0:0 1:0 5:2 4:3 6:2
+    python scripts/generate_bop_readme_images.py output/my_dataset/6D_pose/shards/<shard> \
+        --frames 0:0 0:5 0:12
 
     # Custom output directory and count:
-    python scripts/generate_bop_readme_images.py output/my_dataset/merged \
+    python scripts/generate_bop_readme_images.py output/my_dataset/6D_pose/shards/<shard> \
         --out-dir images --count 4
 """
 
@@ -241,12 +244,12 @@ def _auto_pick(
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
-        description="Generate README images from a merged BOP dataset.",
+        description="Generate README images from a BOP shard.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "merged_dir", type=Path,
-        help="Path to the merged BOP directory (contains camera.json and chunk dirs).",
+        help="Path to a BOP shard directory (contains camera.json and chunk dirs).",
     )
     parser.add_argument(
         "--frames", nargs="+", metavar="CHUNK:FRAME",
@@ -259,7 +262,8 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument(
         "--out-dir", type=Path, default=None,
-        help="Output directory for the webp images. Default: images/ next to merged_dir.",
+        help="Output directory for the webp images. Default: images/ in the "
+             "parent of the shards directory.",
     )
     parser.add_argument(
         "--quality", type=int, default=90,

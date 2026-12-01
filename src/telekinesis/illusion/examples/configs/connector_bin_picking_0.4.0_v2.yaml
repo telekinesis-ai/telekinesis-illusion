@@ -27,8 +27,8 @@ dataset:
           name: "Project asset license"
           url: ""
     bop:
-      depth_scale: 1.0 # match xyzibd_val (0.1 mm precision, ~6.5 m range)
-      annotation_unit: m
+      depth_scale: 0.1 # match xyzibd_val (0.1 mm precision, ~6.5 m range)
+      annotation_unit: mm
       frames_per_chunk: 5
       save_world2cam: true
       ignore_dist_thres: 100.0

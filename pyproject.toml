@@ -49,9 +49,6 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-bop = [
-    "bop_toolkit_lib @ git+https://github.com/thodan/bop_toolkit.git",
-]
 dev = [
     "ruff==0.15.9",
     "pylint==4.0.5",
@@ -91,6 +88,9 @@ exclude = [
     "LICENSE.upstream",
     "resources/**/*",
     "external/vhacd/*.sh",
+]
+"telekinesis.illusion.examples" = [
+    "configs/*.yaml",
 ]
 
 [tool.setuptools.exclude-package-data]

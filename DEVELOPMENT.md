@@ -80,12 +80,6 @@ uses source files from this checkout. Restart the running Python process after
 edits; reinstall when dependencies or package metadata change. Point your IDE
 at the same environment and use the repository root as its working directory.
 
-The interactive dataset viewer is optional:
-
-```bash
-python -m pip install -e ".[viewer]"
-```
-
 The setup uses public package dependencies. It does not require GitLab tokens,
 camera vendor SDKs, or a custom global pip index.
 
@@ -134,21 +128,30 @@ directory when comparing runs so earlier images do not affect the result.
 
 ## Run examples
 
+The examples live in `src/telekinesis/illusion/examples/` and ship with the
+package, together with their YAML configs in `configs/`. Run them as modules
+with `python -m telekinesis.illusion.examples.<name>`; an editable install
+picks up local changes to the scripts and configs.
+
 ### Quickstarts
 
 Start with a small render and disable the viewer:
 
 ```bash
-python examples/quickstart_flying_things.py --no-preview --device CPU --num-images 2 --resolution 128 --samples 4 --seed 17 --output-dir output/dev-flying
-python examples/quickstart_parts_in_bin.py --no-preview --device CPU --num-images 2 --resolution 128 --samples 4 --seed 17 --output-dir output/dev-bin
+python -m telekinesis.illusion.examples.quickstart_object_based_data_generation --no-preview --device CPU --num-images 3 --resolution 128 --samples 4 --seed 17 --output-dir output/dev
+python -m telekinesis.illusion.examples.quickstart_parts_in_bin --no-preview --device CPU --num-images 3 --resolution 128 --samples 4 --seed 17 --output-dir output/dev
 ```
 
 These commands use CPU rendering. The first generates models without physics; the
-second simulates parts in a bin. Each output directory contains
-`coco_annotations.json` and the image files referenced by it. Low resolution
+second simulates parts in a bin. They write to
+`output/dev/simple_object_based_quickstart/` and
+`output/dev/simple_bin_picking_quickstart/`: `shards/` holds the COCO shards
+and the merged annotations, `dataset_yolo/` or `dataset_coco/` the export split
+into train, validation and test. The split needs at least three images. Low resolution
 and sample counts are useful for checking the pipeline, not judging final
 image quality. The quickstarts enable preview by default, so retain
-`--no-preview` unless the `viewer` extra is installed and a viewer is wanted.
+`--no-preview` unless a viewer is wanted. The viewer needs a Python install
+that includes `tkinter`.
 
 The quickstarts default to CUDA; pass `--device CPU` for CPU rendering. In a
 script that constructs its own engine:
@@ -170,22 +173,77 @@ Pass that engine to `SyntheticDataGenerator`. Set
 
 The bin-picking worker builds a complete generation run from one YAML file,
 such as the tracked
-[bin-picking configuration](configs/connector_bin_picking_0.4.0_v2.yaml):
+[bin-picking configuration](src/telekinesis/illusion/examples/configs/connector_bin_picking_0.4.0_v2.yaml):
 
 ```bash
-python examples/generate_synthetic_data_with_bin_picking_worker.py --config-file configs/connector_bin_picking_0.4.0_v2.yaml --no-preview
+python -m telekinesis.illusion.examples.generate_synthetic_data_with_bin_picking_worker --config-file src/telekinesis/illusion/examples/configs/connector_bin_picking_0.4.0_v2.yaml --no-preview
 ```
 
-This writes shards and merged annotations under
-`<dataset.output_directory>/<dataset.name>/`. The example YAML sets
-`dataset.writer.dataset_format: null`, so it only merges shards and repeated
-runs accumulate shards in the same dataset; keep category IDs consistent across
-runs. Set `dataset_format` to `coco` or `yolo` in a local YAML copy to also
-export split datasets to `coco_format/` or `yolo_format/`. Use a new dataset
+The worker writes below `<dataset.output_directory>/<dataset.name>/`, in one
+task directory per shard format. Shards are stored in the canonical format of
+the task, and every export format is created from them:
+
+```
+<dataset.name>/
+├── instance_segmentation/      # dataset_format: null, coco or yolo
+│   ├── shards/                 # COCO shards, config.yaml, merged_coco_annotations.json
+│   ├── dataset_coco/           # train/valid/test in COCO format + config.yaml
+│   └── dataset_yolo/           # train/valid/test in YOLO format + config.yaml
+└── 6D_pose/                    # dataset_format: bop
+    ├── shards/                 # BOP shards, config.yaml, models/ (shared object models)
+    └── dataset_bop/            # BOP dataset + config.yaml
+```
+
+`dataset_bop/` follows the
+[BOP dataset format](https://github.com/thodan/bop_toolkit/blob/master/docs/bop_datasets_format.md):
+
+```
+dataset_bop/
+├── camera.json
+├── dataset_info.json           # name, generator, units, categories, split sizes
+├── test_targets_bop19.json
+├── test_targets_bop24.json
+├── models/                     # models_info.json, obj_<obj_id>.ply
+└── train|val|test/
+    └── <scene_id>/             # scene_camera.json, scene_gt.json,
+                                # scene_gt_info.json, scene_gt_coco.json,
+                                # rgb/, depth/, mask/, mask_visib/
+```
+
+Poses, models and depth are in millimetres with the default
+`dataset.writer.bop.annotation_unit: mm`. The object models are written once
+per run to `shards/models/`; a later run into the same dataset must use the
+same models, scales and category IDs.
+
+`shards/config.yaml` is the configuration of the latest generation; each
+`dataset_<format>/` holds a copy of the configuration it was created with.
+The example YAML sets `dataset.writer.dataset_format: null`, so it only merges
+shards and repeated runs accumulate shards in the same dataset; keep category
+IDs consistent across runs. Set `dataset_format` to `coco` or `yolo` in a local
+YAML copy to also export `dataset_coco/` or `dataset_yolo/` from the same
+shards. Every export is split into train, validation and test with
+`dataset.writer.split_ratios`, `split_seed` and `stratify`. Use a new dataset
 name for another exported run: the worker asks before replacing an existing
-export directory. The script defaults to
-`configs/connector_bin_picking_0.4.0_v2.yaml`; use `--config-file` to select another file
+export directory. The script defaults to the bundled
+`connector_bin_picking_0.4.0_v2.yaml`; use `--config-file` to select another file
 and `--preview` or `--no-preview` to control the viewer.
+
+### View a dataset
+
+Open a generated dataset in the built-in viewer, the same one the examples
+show with `--preview`:
+
+```bash
+python -m telekinesis.illusion.examples.view_dataset output/<name>/instance_segmentation/shards
+```
+
+The example detects the dataset type from the directory. For COCO, YOLO
+and BOP it accepts the exported dataset (`dataset_coco`, `dataset_yolo`,
+`dataset_bop`), a single split of it (`dataset_coco/train`,
+`dataset_yolo/images/train` or `dataset_yolo/labels/train`,
+`dataset_bop/train`), the `shards/` directory and a single shard. The viewer
+opens with all images of the directory; when it holds several splits or
+shards, the selector at the top shows a single one instead.
 
 #### Configuration structure
 
@@ -342,7 +400,7 @@ import yaml
 
 from telekinesis.illusion import config
 
-with open("configs/connector_bin_picking_0.4.0_v2.yaml", encoding="utf-8") as file:
+with open("src/telekinesis/illusion/examples/configs/connector_bin_picking_0.4.0_v2.yaml", encoding="utf-8") as file:
     raw = yaml.safe_load(file)
 camera_pose = config.CameraPoseRandomizerConfig.from_dict(
     raw["randomizers"]["camera_pose"]
@@ -503,7 +561,7 @@ ordinary contributions do not require publishing credentials or a version bump.
 | Missing asset directory, model, HDRI, or material | Check the working directory, YAML-relative asset root, and referenced files. A wheel does not supply the top-level example assets; they are downloaded to `~/.cache/telekinesis/telekinesis-illusion/assets/assets-<VERSION>` when no local `assets/` directory exists. |
 | Downloading the public assets fails | Check network access to `assets.telekinesis.ai`, or provide a local asset directory. |
 | CUDA device selection fails | Check the GPU and driver, or select CPU explicitly as described above. |
-| Viewer import fails or a preview starts unexpectedly | Install the `viewer` extra, or pass `--no-preview` to the quickstarts. |
+| Viewer import fails or a preview starts unexpectedly | Use a Python install that includes `tkinter`, or pass `--no-preview` to the examples. |
 | NumPy/SciPy ABI error or imports resolve into Blender extensions | Check environment isolation and any `BLENDER_USER_EXTENSIONS` override. Blender extension wheels can shadow environment packages; see `utils/blender_env.py`. |
 | Windows process crashes after rendering | Use the documented batch wrappers for generation. Standard examples use normal Python shutdown and can encounter native `bpy` teardown failures. Preserve logs and verify output rather than assuming success from the last message. |
 | Bin-picking CLI reports an existing export | Use a new dataset name/output directory, or deliberately accumulate shards with `dataset.writer.dataset_format: null` in your YAML. |

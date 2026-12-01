@@ -42,6 +42,99 @@ def _copy_image(src: Path, dst: Path) -> None:
     shutil.copy2(src, dst)
 
 
+def assign_splits(
+    item_ids: list[int],
+    strata: list[int] | None,
+    ratios: tuple[float, float, float],
+    seed: int,
+) -> dict[int, str]:
+    """Assign items to the train, valid and test splits.
+
+    The test split is drawn first, then the remaining items are divided into
+    train and valid. If a stratified split is not possible, for example
+    because a stratum has too few items, a random split is used instead and
+    a warning is logged. The resulting split sizes are logged.
+
+    Args:
+        item_ids: IDs of the items to split, such as image or frame IDs.
+        strata: Stratum of each item, in the order of ``item_ids``. Every
+            split then keeps the stratum distribution. ``None`` splits
+            randomly.
+        ratios: Train, valid and test fractions, summing to 1. Each fraction
+            must be greater than 0.
+        seed: Seed of the split. The same items, strata, ratios and seed
+            always give the same assignment.
+
+    Returns:
+        The split name, one of :data:`SPLIT_NAMES`, of every item ID.
+    """
+    train_frac, val_frac, test_frac = ratios
+
+    # Step 1: peel off test set.
+    try:
+        trainval_ids, test_ids = train_test_split(
+            item_ids,
+            test_size=test_frac,
+            random_state=seed,
+            stratify=strata,
+        )
+    except ValueError as e:
+        logger.warning(
+            "Stratified test split failed ({}). Falling back to random split.",
+            e,
+        )
+        trainval_ids, test_ids = train_test_split(
+            item_ids, test_size=test_frac, random_state=seed
+        )
+
+    # Step 2: split remaining into train and valid.
+    rest_total = train_frac + val_frac
+    val_frac_of_rest = val_frac / rest_total if rest_total > 0 else 0.0
+
+    trainval_strata = None
+    if strata is not None:
+        strata_by_id = dict(zip(item_ids, strata))
+        trainval_strata = [strata_by_id[i] for i in trainval_ids]
+    try:
+        train_ids, valid_ids = train_test_split(
+            trainval_ids,
+            test_size=val_frac_of_rest,
+            random_state=seed,
+            stratify=trainval_strata,
+        )
+    except ValueError as e:
+        logger.warning(
+            "Stratified train/valid split failed ({}). Falling back to random split.",
+            e,
+        )
+        train_ids, valid_ids = train_test_split(
+            trainval_ids,
+            test_size=val_frac_of_rest,
+            random_state=seed,
+        )
+
+    assignments: dict[int, str] = {}
+    for iid in train_ids:
+        assignments[iid] = "train"
+    for iid in valid_ids:
+        assignments[iid] = "valid"
+    for iid in test_ids:
+        assignments[iid] = "test"
+
+    counts = Counter(assignments.values())
+    total = sum(counts.values())
+    logger.info(
+        "Split sizes: train={} ({:.1%}), valid={} ({:.1%}), test={} ({:.1%})",
+        counts.get("train", 0),
+        counts.get("train", 0) / total,
+        counts.get("valid", 0),
+        counts.get("valid", 0) / total,
+        counts.get("test", 0),
+        counts.get("test", 0) / total,
+    )
+    return assignments
+
+
 class DatasetConverter:
     """Convert a merged COCO dataset into a single train/valid/test layout.
 
@@ -108,8 +201,6 @@ class DatasetConverter:
         anns_by_image = self._group_annotations_by_image(annotations)
         assignments = self._compute_split_assignments(images, anns_by_image)
 
-        self._log_split_sizes(assignments)
-
         self._output_dir.mkdir(parents=True, exist_ok=True)
 
         if self._format == "coco":
@@ -144,68 +235,15 @@ class DatasetConverter:
         anns_by_image: dict[int, list[dict[str, Any]]],
     ) -> dict[int, str]:
         img_ids = [img["id"] for img in images]
-        strata_by_id = {
-            img_id: self._dominant_category(anns_by_image.get(img_id, []))
-            for img_id in img_ids
-        }
-
-        test_frac = self._ratios[2]
-        train_frac = self._ratios[0]
-        val_frac = self._ratios[1]
-
-        # Step 1: peel off test set.
-        full_strata = (
-            [strata_by_id[i] for i in img_ids] if self._stratify else None
+        strata = (
+            [
+                self._dominant_category(anns_by_image.get(img_id, []))
+                for img_id in img_ids
+            ]
+            if self._stratify
+            else None
         )
-        try:
-            trainval_ids, test_ids = train_test_split(
-                img_ids,
-                test_size=test_frac,
-                random_state=self._seed,
-                stratify=full_strata,
-            )
-        except ValueError as e:
-            logger.warning(
-                "Stratified test split failed ({}). Falling back to random split.",
-                e,
-            )
-            trainval_ids, test_ids = train_test_split(
-                img_ids, test_size=test_frac, random_state=self._seed
-            )
-
-        # Step 2: split remaining into train and valid.
-        rest_total = train_frac + val_frac
-        val_frac_of_rest = val_frac / rest_total if rest_total > 0 else 0.0
-
-        trainval_strata = (
-            [strata_by_id[i] for i in trainval_ids] if self._stratify else None
-        )
-        try:
-            train_ids, valid_ids = train_test_split(
-                trainval_ids,
-                test_size=val_frac_of_rest,
-                random_state=self._seed,
-                stratify=trainval_strata,
-            )
-        except ValueError as e:
-            logger.warning(
-                "Stratified train/valid split failed ({}). Falling back to random split.",
-                e,
-            )
-            train_ids, valid_ids = train_test_split(
-                trainval_ids,
-                test_size=val_frac_of_rest,
-                random_state=self._seed,
-            )
-
-        assignments: dict[int, str] = {}
-        for iid in train_ids:
-            assignments[iid] = "train"
-        for iid in valid_ids:
-            assignments[iid] = "valid"
-        for iid in test_ids:
-            assignments[iid] = "test"
-        return assignments
+        return assign_splits(img_ids, strata, self._ratios, self._seed)
 
     @staticmethod
     def _dominant_category(annotations: list[dict[str, Any]]) -> int:
@@ -213,19 +251,6 @@ class DatasetConverter:
             return NO_ANNOTATION_STRATUM
         counts = Counter(ann["category_id"] for ann in annotations)
         return counts.most_common(1)[0][0]
-
-    def _log_split_sizes(self, assignments: dict[int, str]) -> None:
-        counts = Counter(assignments.values())
-        total = sum(counts.values())
-        logger.info(
-            "Split sizes: train={} ({:.1%}), valid={} ({:.1%}), test={} ({:.1%})",
-            counts.get("train", 0),
-            counts.get("train", 0) / total,
-            counts.get("valid", 0),
-            counts.get("valid", 0) / total,
-            counts.get("test", 0),
-            counts.get("test", 0) / total,
-        )
 
     # ------------------------------------------------------------------
     # COCO writer
