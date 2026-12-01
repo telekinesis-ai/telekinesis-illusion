@@ -224,6 +224,9 @@ __marimo__/
 /smoke-output/
 /test-output/
 
+# README.md files
+/images/
+
 # Codex
 AGENTS.md
 

@@ -3,7 +3,7 @@
     <a align="center" href="https://telekinesis.ai/" target="_blank">
       <img
         width="100%"
-        src="https://telekinesis-public-assets.s3.us-east-1.amazonaws.com/Telekinesis+Banner.png"
+        src="https://assets.telekinesis.ai/logo/telekinesis-banner.png"
       >
     </a>
   </p>
@@ -42,16 +42,16 @@ Full documentation: [Telekinesis Agentic OS: Illusion](https://docs.telekinesis.
 
 | Synthetic | Segmentation | Depth |
 |:---------:|:------------:|:-----:|
-| <img src="images/bop_synth_001.webp" width="300"> | <img src="images/bop_seg_001.webp" width="300"> | <img src="images/bop_depth_001.webp" width="300"> |
-| <img src="images/bop_synth_002.webp" width="300"> | <img src="images/bop_seg_002.webp" width="300"> | <img src="images/bop_depth_002.webp" width="300"> |
-| <img src="images/bop_synth_003.webp" width="300"> | <img src="images/bop_seg_003.webp" width="300"> | <img src="images/bop_depth_003.webp" width="300"> |
-| <img src="images/bop_synth_004.webp" width="300"> | <img src="images/bop_seg_004.webp" width="300"> | <img src="images/bop_depth_004.webp" width="300"> |
+| <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_synth_001.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_seg_001.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_depth_001.webp" width="300"> |
+| <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_synth_002.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_seg_002.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_depth_002.webp" width="300"> |
+| <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_synth_003.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_seg_003.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_depth_003.webp" width="300"> |
+| <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_synth_004.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_seg_004.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bop_depth_004.webp" width="300"> |
 
 Real captures from the same camera setup for reference:
 
 | | | |
 |:---:|:---:|:---:|
-| <img src="images/real_000001.webp" width="300"> | <img src="images/real_000002.webp" width="300"> | <img src="images/real_000003.webp" width="300"> |
+| <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/real_000001.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/real_000002.webp" width="300"> | <img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/real_000003.webp" width="300"> |
 
 
 ## Installation
@@ -111,7 +111,7 @@ The examples default to CUDA (`--device CUDA`); pass `--device CPU` to select
 CPU rendering:
 
 > [!NOTE]
-> On macOS, launching an example for the first time can take a long time.
+> On macOS, launching an example for the first time can take a few minutes depending on the hardware (3-5 mins.).
 
 > [!NOTE]
 > Make sure that the previously created Conda environment is activated in the terminal where you intend to run the examples: `conda activate telekinesis-illusion`. 
@@ -125,7 +125,7 @@ python -m telekinesis.illusion.examples.quickstart_object_based_data_generation 
 ```
 **Expected output:** Ten annotated images of metallic objects. The shard is saved in `output/simple_object_based_quickstart/shards/` and the YOLO instance segmentation dataset in `output/simple_object_based_quickstart/dataset_yolo/`. The viewer, titled `simple_object_based_quickstart - YOLO`, shows all generated images.
 
-<img src="images/object_based_expected_output_1.webp" width="300">
+<img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/object_based_expected_output_1.webp" width="300">
 
 Use the left and right arrow keys in the viewer to navigate through the generated data.
 
@@ -136,7 +136,7 @@ python -m telekinesis.illusion.examples.quickstart_parts_in_bin --preview
 ```
 **Expected output:** Ten annotated images of metallic objects in varying bin colors. The shard is saved in `output/simple_bin_picking_quickstart/shards/` and the COCO instance segmentation dataset in `output/simple_bin_picking_quickstart/dataset_coco/`. The viewer, titled `simple_bin_picking_quickstart - COCO`, shows all generated images.
 
-<img src="images/bin_picking_expected_output_1.webp" width="300">
+<img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/bin_picking_expected_output_1.webp" width="300">
 
 Use the left and right arrow keys in the viewer to navigate through the generated data.
 
@@ -149,7 +149,7 @@ python -m telekinesis.illusion.examples.generate_synthetic_data_with_bin_picking
 
 **Expected output:** 20 top-down images of mixed industrial parts piled in a black lined tray, with two empty bins on each side and the robot gripper in view. Annotations are in BOP format, saved in `/output/connector_bin_picking_0.4.0_v2/`.
 
-<img src="images/config_based_expected_output_1.webp" width="600">
+<img src="https://assets.telekinesis.ai/telekinesis-illusion/readme_files/config_based_expected_output_1.webp" width="600">
 
 The bin-picking worker uses the bundled
 `connector_bin_picking_0.4.0_v2.yaml` by default. Use
