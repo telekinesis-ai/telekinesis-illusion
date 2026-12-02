@@ -71,8 +71,8 @@ class SyntheticDataGenerator:
         explicitly clean up at the end.
         Asset registration is closed after preparation. Bounds may change only
         within prepared capacity. No models are imported in the sample loop.
-        With save_blender_scene=True, save the final scene as scene_<uuid>.blend
-        in the writer's output directory, using a fresh UUID for each save.
+        With save_blender_scene=True, save the first scene of this call, after
+        it is rendered, as scene_<uuid>.blend in the writer's output directory.
         """
         if num_images is not None and num_samples is not None:
             raise ValueError("Choose num_images or num_samples.")
@@ -112,21 +112,23 @@ class SyntheticDataGenerator:
                         raise RuntimeError(
                             "Writer did not write the captured batch."
                         )
+                    if save_blender_scene and samples_written == 0:
+                        import bpy
+
+                        # copy=True keeps the session unbound from the file.
+                        bpy.ops.wm.save_as_mainfile(
+                            filepath=str(
+                                Path(self.writer.get_output_dir())
+                                / f"scene_{uuid.uuid4()}.blend"
+                            ),
+                            copy=True,
+                        )
                     images_written += written
                     samples_written += 1
                     progress.update(written if num_images is not None else 1)
             logger.info(
                 f"Generation complete: {images_written} images from {samples_written} samples."
             )
-            if save_blender_scene:
-                import bpy
-
-                bpy.ops.wm.save_as_mainfile(
-                    filepath=str(
-                        Path(self.writer.get_output_dir())
-                        / f"scene_{uuid.uuid4()}.blend"
-                    )
-                )
             return images_written
         finally:
             if clean_up_environment:

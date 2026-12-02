@@ -172,7 +172,7 @@ def main():
             np.random.uniform((-0.15, -0.15, 0.15), (0.15, 0.15, 0.15))
         )
         model.set_rotation(
-            np.random.uniform((-180, -180, -180), (180, 180, 180))
+            np.random.uniform((-np.pi, -np.pi, -np.pi), (np.pi, np.pi, np.pi))
         )
 
     model_pose_randomizer = ModelPoseRandomizer(

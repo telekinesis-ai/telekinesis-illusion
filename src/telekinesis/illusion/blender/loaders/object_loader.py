@@ -32,7 +32,10 @@ def load_obj(
     """Import all objects for the given file and returns the loaded objects
 
     In .obj files a list of objects can be saved in.
-    In .ply files only one object can be saved so the list has always at most one element
+    In .ply files only one object can be saved so the list has always at most one element.
+    For .usd, .usda, .usdc and .usdz files only the meshes are returned, at their world
+    poses; instanced prims are imported as separate meshes, and textures packed in a
+    .usdz file are loaded with it.
 
     :param filepath: the filepath to the location where the data is stored
     :param cached_objects: a dict of filepath to objects, which have been loaded before, to avoid reloading
@@ -144,13 +147,34 @@ def load_obj(
         filepath.lower().endswith(".usda")
         or filepath.lower().endswith(".usd")
         or filepath.lower().endswith(".usdc")
+        or filepath.lower().endswith(".usdz")
     ):
-        bpy.ops.wm.usd_import(filepath=filepath)
+        # Instanced prims would otherwise become collection instances whose
+        # meshes are hidden prototypes instead of objects of their own. A
+        # dome light in the file would otherwise rewrite the scene's world.
+        bpy.ops.wm.usd_import(
+            filepath=filepath,
+            support_scene_instancing=False,
+            create_world_material=False,
+        )
+        # USD Xforms and scopes are imported as empties. Keep only the
+        # meshes, at their world poses.
+        imported_objects = [
+            obj
+            for obj in bpy.context.selected_objects
+            if obj not in previously_selected_objects
+        ]
+        for obj in imported_objects:
+            if obj.type == "MESH":
+                MeshObject(obj).clear_parent()
+        for obj in imported_objects:
+            if obj.type != "MESH":
+                bpy.data.objects.remove(obj)
     else:
         raise ValueError(
             f"Unsupported file extension for '{filepath}'. Supported "
             "extensions are: .obj, .ply, .dae, .stl, .fbx, .glb, .gltf, "
-            ".usd, .usda, .usdc."
+            ".usd, .usda, .usdc, .usdz."
         )
 
     mesh_objects = convert_to_meshes(

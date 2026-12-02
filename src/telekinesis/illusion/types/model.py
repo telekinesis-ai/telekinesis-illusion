@@ -9,7 +9,7 @@ from telekinesis.illusion.utils.blender_env import isolate_user_extensions
 isolate_user_extensions()
 
 import bpy
-from mathutils import Vector, Matrix
+from mathutils import Euler, Vector, Matrix
 from scipy import spatial
 
 from telekinesis.illusion.blender.types.mesh_object import MeshObject
@@ -45,6 +45,8 @@ class Model:
         material_preprocessing: str = "replace",
         uv_mapping: str = "smart",
         collision_max_vertices: int | None = 2000,
+        location: tuple[float, float, float] = (0.0, 0.0, 0.0),
+        rotation: tuple[float, float, float] = (0.0, 0.0, 0.0),
     ):
         """
         Initialize the internal parameters.
@@ -98,6 +100,12 @@ class Model:
                 hull. Fewer vertices simulate faster. 'None' keeps every hull
                 vertex. A mesh without volume, such as a plane, collides with
                 its mesh vertices. Defaults to 2000.
+            location: tuple of three floats
+                XYZ position in meters at which the origin of the model file
+                is placed. Only applied when loading from 'model_path'.
+            rotation: tuple of three floats
+                XYZ Euler rotation in degrees of the model file's frame. Only
+                applied when loading from 'model_path'.
         """
         if material_preprocessing not in ("replace", "preserve"):
             raise ValueError(
@@ -146,6 +154,16 @@ class Model:
             scale_matrix = Matrix.Diagonal(obj.scale).to_4x4()
             obj.data.transform(scale_matrix)
             obj.scale = (1.0, 1.0, 1.0)
+
+            # Composed with the pose the object has in its file, so the whole
+            # file frame is placed. Kept on the object rather than baked into
+            # the mesh, so rescaling stays about the model origin and linked
+            # duplicates share the pose.
+            pose = (
+                Matrix.Translation(location)
+                @ Euler(np.deg2rad(rotation), "XYZ").to_matrix().to_4x4()
+            )
+            obj.matrix_basis = pose @ obj.matrix_basis
 
             # Bullet simulates a CONVEX_HULL body with every point it is given,
             # so collide with the (capped) hull instead of all mesh vertices.
@@ -407,23 +425,23 @@ class Model:
 
     def get_rotation(self) -> np.ndarray:
         """
-        Returns the rotation of the model as XYZ euler angles.
+        Returns the rotation of the model as XYZ Euler angles in radians.
         TODO: Extend this to also optionally return the rotation matrix.
 
         Returns:
-            The model rotation as XYZ Euler angles in a np.ndarray.
+            The model rotation as XYZ Euler angles in radians.
         """
         self._mesh_object.blender_obj.rotation_mode = "XYZ"
         return np.array(self._mesh_object.blender_obj.rotation_euler)
 
     def set_rotation(self, rotation: np.ndarray) -> None:
         """
-        Set the model rotation as XYZ Euler angles.
+        Set the model rotation as XYZ Euler angles in radians.
         TODO: Extend this to also accepts rotation matrices.
 
         Args:
             rotation: np.ndarray
-                Rotation in XYS euler angles.
+                Rotation as XYZ Euler angles in radians.
         """
         self._mesh_object.blender_obj.rotation_mode = "XYZ"
         self._mesh_object.blender_obj.rotation_euler = rotation
@@ -438,18 +456,26 @@ class Model:
         'model_name'_INSTANCE_'self._instance_number', where
         'self._instance_number' starts from 0 and is incremented up to the
         number of instances.
+        A file holding several meshes is merged into one mesh whose origin
+        and coordinate frame are those of the file.
         Optional preprocessing applies smart UV mapping and the configured
         material policy, then hides the model.
 
         Args:
             model_path: str
-                Path to the .glb model.
+                Path to the model file, in any format supported by
+                ModelConfig.
             model_name: str
                 Prefix for the model name.
             preprocess: bool
                 Whether to preprocess the added model.
         """
-        self._mesh_object = load_obj(model_path)[0]
+        mesh_objects = load_obj(model_path)
+        self._mesh_object = mesh_objects[0]
+        if len(mesh_objects) > 1:
+            self._mesh_object.join_with_other_objects(mesh_objects[1:])
+            # Places the origin and frame of the merged mesh at the file's.
+            self._mesh_object.persist_transformation_into_mesh()
         self._material_slots_collapsed = False
 
         # Store original Blender object name for reference (before category name is set)
