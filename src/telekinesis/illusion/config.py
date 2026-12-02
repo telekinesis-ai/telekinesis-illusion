@@ -699,7 +699,9 @@ class ModelConfig(AssetConfig):
     prepared. One model may produce multiple linked instances.
 
     Supported formats are .obj, .ply, .dae (lowercase extensions), and .stl,
-    .fbx, .glb, .gltf, .usd, .usda, .usdc (case-insensitive).
+    .fbx, .glb, .gltf, .usd, .usda, .usdc, .usdz (case-insensitive). A file
+    holding several meshes, such as a USD hierarchy, is merged into one mesh
+    in the file's coordinate frame.
 
     Attributes:
         model_path: Model file path, absolute or relative to the current
@@ -735,6 +737,14 @@ class ModelConfig(AssetConfig):
             to this many evenly spread hull vertices; the reduced hull lies
             inside the exact hull. Fewer vertices simulate faster. ``None``
             keeps every hull vertex. Ignored for other collision shapes.
+        location: XYZ position in meters at which the origin of the model
+            file is placed when the model is loaded. Stored as a tuple of
+            three floats.
+        rotation: XYZ Euler rotation in degrees of the model file's frame,
+            applied when the model is loaded. Stored as a tuple of three
+            floats. Models whose poses are randomized for each scene, such
+            as parts and distractors in bin picking, are moved away from
+            this pose.
 
     Example:
         model = ModelConfig(
@@ -756,9 +766,11 @@ class ModelConfig(AssetConfig):
     uv_mapping: str = "smart"
     groups: str | Sequence[str] = ()
     collision_max_vertices: int | None = 2000
+    location: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rotation: tuple[float, float, float] = (0.0, 0.0, 0.0)
 
     def __post_init__(self) -> None:
-        """Validate the model settings and normalize scale and groups.
+        """Validate the model settings and normalize scale, pose and groups.
 
         Raises:
             TypeError: If groups are not strings.
@@ -819,6 +831,12 @@ class ModelConfig(AssetConfig):
             "scale",
             float(scale) if scale.ndim == 0 else tuple(map(float, scale)),
         )
+        for name in ("location", "rotation"):
+            object.__setattr__(
+                self,
+                name,
+                tuple(as_vector3(getattr(self, name), name).tolist()),
+            )
         object.__setattr__(self, "groups", self._normalize_groups(self.groups))
 
     @property
@@ -848,6 +866,8 @@ class ModelConfig(AssetConfig):
         *,
         groups: str | Sequence[str] = (),
         collision_max_vertices: int | None = 2000,
+        location: Sequence[float] = (0.0, 0.0, 0.0),
+        rotation: Sequence[float] = (0.0, 0.0, 0.0),
     ) -> Self:
         """Create the config of one existing local model file.
 
@@ -874,6 +894,8 @@ class ModelConfig(AssetConfig):
             uv_mapping,
             groups,
             collision_max_vertices,
+            location,
+            rotation,
         )
 
     @classmethod
@@ -882,7 +904,16 @@ class ModelConfig(AssetConfig):
         return path.is_file() and (
             path.suffix in (".obj", ".ply", ".dae")
             or path.suffix.lower()
-            in (".stl", ".fbx", ".glb", ".gltf", ".usd", ".usda", ".usdc")
+            in (
+                ".stl",
+                ".fbx",
+                ".glb",
+                ".gltf",
+                ".usd",
+                ".usda",
+                ".usdc",
+                ".usdz",
+            )
         )
 
     @classmethod

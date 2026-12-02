@@ -7,6 +7,7 @@ else should derive asset locations from __file__ or from environment variables.
 
 import os
 import tempfile
+import urllib.parse
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Optional, Union
@@ -32,6 +33,11 @@ _CACHED_ASSETS = (
     Path("~/.cache/telekinesis/telekinesis-illusion/assets").expanduser()
     / PurePosixPath(_PUBLIC_ASSETS_URL).stem
 )
+
+# Models referenced by the URL of a public S3 object, cached by file name.
+_CACHED_PUBLIC_MODELS = Path(
+    "~/.cache/telekinesis/telekinesis-illusion/assets/public"
+).expanduser()
 
 
 def resolve_asset_dir(
@@ -123,20 +129,7 @@ def _download_public_assets() -> None:
     )
     with tempfile.TemporaryDirectory(dir=_CACHED_ASSETS.parent) as temp_dir:
         archive_path = Path(temp_dir) / "assets.zip"
-        with httpx.stream(
-            "GET", _PUBLIC_ASSETS_URL, follow_redirects=True
-        ) as response:
-            response.raise_for_status()
-            size = int(response.headers.get("Content-Length", 0)) or None
-            with (
-                archive_path.open("wb") as archive_file,
-                tqdm(
-                    total=size, unit="B", unit_scale=True, desc="Assets"
-                ) as progress,
-            ):
-                for chunk in response.iter_bytes():
-                    archive_file.write(chunk)
-                    progress.update(len(chunk))
+        _download_file(_PUBLIC_ASSETS_URL, archive_path)
 
         extract_dir = (Path(temp_dir) / "extracted").resolve()
         with zipfile.ZipFile(archive_path) as archive:
@@ -149,6 +142,35 @@ def _download_public_assets() -> None:
                     )
             archive.extractall(extract_dir)
         os.replace(extract_dir / _CACHED_ASSETS.name, _CACHED_ASSETS)
+
+
+def _download_file(url: str, destination: Path) -> None:
+    """
+    Stream a file from 'url' to 'destination' with a progress bar.
+
+    Args:
+        url: str
+            The http(s) URL to download.
+        destination: Path
+            The file the response body is written to. Overwritten if it
+            exists.
+
+    Raises:
+        httpx.HTTPError:
+            - If the download fails.
+    """
+    with httpx.stream("GET", url, follow_redirects=True) as response:
+        response.raise_for_status()
+        size = int(response.headers.get("Content-Length", 0)) or None
+        with (
+            destination.open("wb") as file,
+            tqdm(
+                total=size, unit="B", unit_scale=True, desc=destination.name
+            ) as progress,
+        ):
+            for chunk in response.iter_bytes():
+                file.write(chunk)
+                progress.update(len(chunk))
 
 
 def _validate_asset_dir(
@@ -218,16 +240,53 @@ def resolve_asset_path(
     Absolute paths are returned unchanged, relative ones are resolved against
     'asset_dir'.
 
+    The https URL of a public S3 object, e.g.
+    'https://<bucket>.s3.<region>.amazonaws.com/models/gearwheel_2.glb', is
+    downloaded once to
+    '~/.cache/telekinesis/telekinesis-illusion/assets/public/<file name>'
+    and that local file is returned. Later calls with a URL of the same file
+    name reuse the cached file without downloading; delete it to download it
+    again. Only the file the URL points to is downloaded, so the model must
+    be a single self-contained file such as '.glb', '.usdz' or '.stl'.
+    Companion files, e.g. the '.mtl' of an '.obj' or the '.bin' of a '.gltf',
+    are not supported.
+
     Args:
         path: str or Path
             The asset path as configured, e.g.
-            'models/parts/mechanical_parts/gearwheels/gearwheel_2.glb'.
+            'models/parts/mechanical_parts/gearwheels/gearwheel_2.glb', or the
+            https URL of a public S3 object.
         asset_dir: str or Path
             The directory relative paths are anchored on.
 
     Returns:
         The resolved path as a pathlib.Path() object.
+
+    Raises:
+        httpx.HTTPError:
+            - If downloading a URL fails.
     """
+    url = str(path)
+    if url.startswith(("http://", "https://")):
+        cached = (
+            _CACHED_PUBLIC_MODELS
+            / PurePosixPath(urllib.parse.urlparse(url).path).name
+        )
+        if cached.is_file():
+            logger.info(f"Using the cached model '{cached}' for '{url}'.")
+            return cached
+        _CACHED_PUBLIC_MODELS.mkdir(parents=True, exist_ok=True)
+        logger.info(f"Downloading the model '{url}' to '{cached}'.")
+        # Download next to the cache file and move it into place, so an
+        # interrupted download never leaves a partial model behind.
+        with tempfile.TemporaryDirectory(
+            dir=_CACHED_PUBLIC_MODELS
+        ) as temp_dir:
+            download_path = Path(temp_dir) / cached.name
+            _download_file(url, download_path)
+            os.replace(download_path, cached)
+        return cached
+
     candidate = Path(path)
     if candidate.is_absolute():
         return candidate

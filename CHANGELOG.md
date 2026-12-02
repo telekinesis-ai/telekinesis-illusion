@@ -8,6 +8,14 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 
 ### Added
 
+- `models[].model_path` in worker YAML accepts the https URL of a public S3
+  object, e.g. `https://<bucket>.s3.<region>.amazonaws.com/<key>.glb`. The
+  file is downloaded once to
+  `~/.cache/telekinesis/telekinesis-illusion/assets/public/<file name>` and
+  reused by later runs that reference a URL with the same file name;
+  delete it to download it again. Only single-file models are supported, such
+  as `.glb`, `.usdz` or `.stl`. Companion files such as the `.mtl` of an
+  `.obj` or the `.bin` of a `.gltf` are not downloaded.
 - The BOP export (`dataset_format: bop`) writes the complete BOP dataset
   format, as read by the BOP toolkit. Next to `camera.json` and the
   `train/`, `val/` and `test/` splits, `dataset_bop/` contains
@@ -49,9 +57,26 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
   `CONVEX_HULL` model collides with. `None` keeps every hull vertex.
 - `Model.get_collision_mesh_object()` returns the mesh object a model collides
   with.
+- `ModelConfig.location` (meters) and `ModelConfig.rotation` (XYZ Euler,
+  degrees) place the model file's frame in the world when the model is
+  loaded, so containers and props authored in another frame can be
+  positioned from the configuration. Both default to zero, which keeps the
+  pose from the file. Models whose poses are randomized for each scene are
+  moved away from this pose.
+- `BinPickingWorker.generate(save_blender_scene=True)`, and `--save-blender-scene`
+  of `generate_synthetic_data_with_bin_picking_worker`, save the first scene
+  of the run, after it is rendered, as `scene_<uuid>.blend` in the first
+  shard's directory.
+- `.usdz` models are supported, including the textures packed in the file.
+- Example configuration `usd_bin_picking_0.4.3_v1.yaml` drops a USD part into
+  a plastic bin on a USD table.
 
 ### Changed
 
+- `SyntheticDataGenerator.generate(save_blender_scene=True)` saves the first
+  scene of the call, right after it is rendered, instead of the last one.
+- A model file holding several meshes is merged into one mesh in the file's
+  coordinate frame. Before, only the first imported object was used.
 - **Breaking:** `shard_viewer.view_coco(dataset_dir, *, title)` detects the
   layout itself; the `images_subdir` and `annotations_filename` arguments
   and `detect_dataset_layout()`/`DatasetLayout` are removed. Pass only the
@@ -152,6 +177,15 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 
 ### Fixed
 
+- The docstrings of `Model.set_rotation()` and `Model.get_rotation()` state
+  that the XYZ Euler angles are in radians. The quickstart examples, the
+  `ModelPoseRandomizer` docstring example and the random pose sampling of
+  `BinPickingWorker` sample rotations in [-π, π] instead of [-180, 180];
+  both ranges were interpreted as radians and give random orientations.
+- `.usd`, `.usda` and `.usdc` models load. USD Xforms and scopes are no
+  longer returned as model objects, and instanced prims are imported as
+  meshes of their own. A dome light in the file no longer replaces the scene
+  background with an empty environment texture.
 - The BOP viewer shows all frames of the given directory instead of only the
   first chunk, which for a merged dataset was the small `test` split. When
   the chunks belong to several splits (`dataset_bop/`) or shards

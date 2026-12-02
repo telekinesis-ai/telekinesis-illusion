@@ -116,7 +116,13 @@ Asset lookup is implemented in
    rejected. An interrupted download leaves no partial cache. Delete the
    directory to download the assets again.
 4. Model paths in worker YAML are relative to the resolved asset directory;
-   absolute model paths are used directly.
+   absolute model paths are used directly. The https URL of a public S3
+   object is downloaded once to
+   `~/.cache/telekinesis/telekinesis-illusion/assets/public/<file name>` and
+   reused from there by every later run that references a URL with the same file name. Only
+   the file the URL points to is downloaded, so the model must be a single
+   self-contained file such as `.glb`, `.usdz` or `.stl`; an `.obj` with an
+   `.mtl` or a `.gltf` with a `.bin` is not supported.
 
 For example, `dataset.asset_directory: ../assets` in a file under `configs/`
 selects the repository assets. If you move the YAML elsewhere, update that path.
@@ -286,7 +292,9 @@ refer to them by name.
 
 Relative paths resolve as follows: `dataset.asset_directory` against the YAML
 file, `models[].model_path` against the asset directory, and
-`dataset.output_directory` against the working directory.
+`dataset.output_directory` against the working directory. A
+`models[].model_path` may also be the https URL of a public S3 object holding
+a single-file model.
 
 #### Material randomization
 

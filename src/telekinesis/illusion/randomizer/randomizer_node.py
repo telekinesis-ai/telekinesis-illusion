@@ -131,7 +131,9 @@ class ModelPoseRandomizer(RandomizerNode):
                     np.random.uniform((-0.1, -0.1, 0.1), (0.1, 0.1, 0.1))
                 )
                 model.set_rotation(
-                    np.random.uniform((-180, -180, -180), (180, 180, 180))
+                    np.random.uniform(
+                        (-np.pi, -np.pi, -np.pi), (np.pi, np.pi, np.pi)
+                    )
                 )
 
         Args:

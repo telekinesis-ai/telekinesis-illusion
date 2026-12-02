@@ -110,6 +110,7 @@ class BinPickingWorker:
                 the file and the key path of the value.
             FileNotFoundError: The configuration file, the asset directory or
                 a model file does not exist.
+            httpx.HTTPError: Downloading a model given by URL fails.
         """
         self._config_file_path = Path(config_file_path)
         with open(self._config_file_path, encoding="utf-8") as file:
@@ -811,7 +812,9 @@ class BinPickingWorker:
             )
             model.set_location(sample_location)
             model.set_rotation(
-                np.random.uniform((-180, -180, -180), (180, 180, 180))
+                np.random.uniform(
+                    (-np.pi, -np.pi, -np.pi), (np.pi, np.pi, np.pi)
+                )
             )
 
         return sample_pose
@@ -1097,7 +1100,7 @@ class BinPickingWorker:
         provenance["materials"] = materials
         return {"illusion": provenance}
 
-    def generate(self) -> None:
+    def generate(self, save_blender_scene: bool = False) -> None:
         """
         Generate shards based on the provided config.
 
@@ -1121,6 +1124,12 @@ class BinPickingWorker:
         of the pose annotations. If shards/models/ exists from an earlier run, the
         models must be identical, since the poses of its shards refer to
         them; otherwise a ValueError is raised before any image is rendered.
+
+        Args:
+            save_blender_scene: bool
+                Whether to save the first scene of the run, after it is
+                rendered, as scene_<uuid>.blend in the first shard's
+                directory. No later scene is saved.
         """
         shard_size = self._dataset_config.shard.size
         remaining_images = self._dataset_config.num_images
@@ -1173,6 +1182,7 @@ class BinPickingWorker:
                 self._data_generator.generate(
                     num_images=current_shard_size,
                     clean_up_environment=False,
+                    save_blender_scene=save_blender_scene and i == 0,
                 )
                 remaining_images -= current_shard_size
 
