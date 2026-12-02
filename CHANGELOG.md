@@ -68,8 +68,6 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
   of the run, after it is rendered, as `scene_<uuid>.blend` in the first
   shard's directory.
 - `.usdz` models are supported, including the textures packed in the file.
-- Example configuration `usd_bin_picking_0.4.3_v1.yaml` drops a USD part into
-  a plastic bin on a USD table.
 
 ### Changed
 
