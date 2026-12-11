@@ -1,0 +1,35 @@
+# Settings of the ABC pipeline. See abc/pipeline.py (PipelineConfig).
+licence:
+  # Licence statuses whose models the quality and dedup steps process.
+  # TODO(licence): needs_review is included only while licence verification is
+  # open (see abc/README.md). Every model in usable_models.yaml keeps its real
+  # licence status, so unverified models stay marked.
+  process_statuses: [allowed, needs_review]
+download:
+  workers: 4
+  retries: 4
+  backoff_seconds: 5.0
+disk:
+  # Bytes that must stay free after a step, in GB.
+  reserve_gb: 20.0
+  # Extracted size per compressed byte of the meta archive, for the disk
+  # check. The step and obj archives are read in memory, not extracted.
+  extract_factor:
+    meta: 60.0
+quality:
+  # Worker processes; 0 uses all CPUs but one.
+  workers: 0
+  # Most decompressed file content queued for the workers at once, in MB.
+  max_in_flight_mb: 2048
+  # Size of one obj unit in metres. ABC obj files are in millimetres whatever
+  # unit the STEP file declares (Onshape STEP files declare metres); checked on
+  # 799 models of chunk 0014, where the obj extent is 1000x the extent of the
+  # STEP B-rep vertices or more.
+  obj_scale_to_m: 0.001
+  # Rejection thresholds of the obj mesh, measured after cleaning, except
+  # max_faces, which counts the triangles in the file before loading it.
+  min_faces: 4
+  max_faces: 500000
+  max_bodies: 5
+  # Shortest / longest principal extent below this is rejected as flat.
+  flat_ratio: 0.01
