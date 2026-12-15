@@ -14,6 +14,7 @@ from pathlib import Path, PurePosixPath
 
 import py7zr
 import py7zr.io
+from tqdm import tqdm
 
 _MODEL_DIR = re.compile(r"^\d{8}$")
 
@@ -125,6 +126,8 @@ def extract_members(
 ) -> None:
     """Extract archive members into a directory, keeping their paths.
 
+    Shows a progress bar of the extracted members.
+
     Args:
         archive_path: The 7z archive.
         members: Member paths to extract.
@@ -137,6 +140,15 @@ def extract_members(
         path = PurePosixPath(member)
         if path.is_absolute() or ".." in path.parts or ":" in member:
             raise ValueError(f"Unsafe archive member path '{member}'.")
-    destination.mkdir(parents=True, exist_ok=True)
-    with py7zr.SevenZipFile(archive_path, mode="r") as archive:
-        archive.extract(path=destination, targets=list(members))
+
+    with tqdm(
+        total=len(members), desc=f"Extracting {archive_path.name}", unit="file"
+    ) as bar:
+
+        def write(member: str, data: bytes) -> None:
+            path = destination / member
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            bar.update()
+
+        stream_members(archive_path, members, write)

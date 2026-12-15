@@ -92,9 +92,6 @@ exclude = [
     "resources/**/*",
     "external/vhacd/*.sh",
 ]
-"telekinesis.illusion.asset_preparation" = [
-    "LICENSE.upstream",
-]
 "telekinesis.illusion.asset_preparation.abc" = [
     "configs/*.yaml",
 ]

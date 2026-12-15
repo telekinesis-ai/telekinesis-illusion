@@ -3,14 +3,16 @@
 """Normalize downloaded models for data generation.
 
 Each model must hold exactly one mesh object. It is centered on the XY origin
-with its bottom at z = 0, scaled to a target size and written as a GLB file.
-Objaverse models come in arbitrary units and poses, so this gives every
-prepared model the same frame and a known size. Models with several mesh
-objects are skipped, since the data generation does not support them.
+with its bottom at z = 0, optionally scaled to a target size, and written as a
+GLB file. This gives every prepared model the same frame; models in arbitrary
+units can be scaled to a known size. Models with several
+mesh objects are skipped, since the data generation does not support them.
 """
 
 import dataclasses
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from loguru import logger
@@ -48,7 +50,10 @@ class PreparedModel:
 
 
 def prepare_model(
-    model_path: str | Path, output_path: str | Path, target_size: float
+    model_path: str | Path,
+    output_path: str | Path,
+    target_size: float | None,
+    import_options: Mapping[str, Any] | None = None,
 ) -> PreparedModel | None:
     """Normalize a model file and write it as a GLB file.
 
@@ -61,6 +66,11 @@ def prepare_model(
         output_path: The GLB file to write. Missing parent directories are
             created.
         target_size: Largest bounding box dimension of the result in meters.
+            ``None`` keeps the size of the file, read as meters.
+        import_options: Keyword arguments of the Blender importer of the
+            file format, e.g. ``{"forward_axis": "Y", "up_axis": "Z"}`` for
+            an OBJ file whose up axis is Z. ``None`` uses the importer
+            defaults.
 
     Returns:
         The prepared model, or ``None`` if the file holds no mesh, several
@@ -69,10 +79,13 @@ def prepare_model(
     Raises:
         ValueError: If target_size is not positive.
     """
-    if target_size <= 0:
+    if target_size is not None and target_size <= 0:
         raise ValueError(f"target_size: must be positive, got {target_size}.")
     initialization.clean_up()
-    imported = [mesh.blender_obj for mesh in load_obj(str(model_path))]
+    imported = [
+        mesh.blender_obj
+        for mesh in load_obj(str(model_path), **(import_options or {}))
+    ]
     meshes = [obj for obj in imported if obj.type == "MESH"]
     if not meshes:
         logger.warning(f"Skipping '{model_path}': it holds no mesh.")
@@ -101,7 +114,7 @@ def prepare_model(
         logger.warning(f"Skipping '{model_path}': its mesh is degenerate.")
         return None
 
-    scale = target_size / extent
+    scale = 1.0 if target_size is None else target_size / extent
     center = (lower + upper) / 2
     offset = (-center[0] * scale, -center[1] * scale, -lower[2] * scale)
     mesh.transform(Matrix.Translation(offset) @ Matrix.Scale(scale, 4))

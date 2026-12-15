@@ -19,22 +19,32 @@ pip install -e ".[abc]"   # adds py7zr
 ## Usage
 
 ```bash
-python -m telekinesis.illusion.examples.prepare_abc_assets meta --chunk 14 [--dry-run]
+python -m telekinesis.illusion.scripts.prepare_abc_assets download --chunk 14 --root E:/assets [--dry-run]
+python -m telekinesis.illusion.scripts.prepare_abc_assets prepare --chunk 14 --root E:/assets [--max-models 20]
 ```
+
+`download` downloads and verifies the chunk's meta, step and obj archives (several GB). `prepare`
+only reads these archives and fails if they are missing; it runs these steps in order:
 
 | Step | Status | What it does |
 |---|---|---|
-| `meta` | done | Downloads the chunk's metadata archive and summarises every field. Applies `configs/abc_licence_policy.yaml`. |
-| `quality` | planned | Downloads the obj and step archives. Reads units, topology and surface types from STEP, and checks and measures the obj meshes. |
-| `dedup` | planned | Removes exact and near duplicates using CAD-native signatures. Writes `usable_models.yaml`. |
+| licence | done | Summarises every metadata field. Applies `configs/abc_licence_policy.yaml`. |
+| quality | done | Reads units, topology and surface types from STEP, and checks and measures the obj meshes. Whole chunk, whatever `--max-models` is. |
+| conversion | done | Converts the obj meshes that passed the quality step to GLB files in meters and records them in the shared asset index (see [../README.md](../README.md)). `--max-models` limits the number of models. |
+| dedup | planned | Removes exact and near duplicates using CAD-native signatures. Writes `usable_models.yaml`. |
 
-Outputs go under `~/.cache/telekinesis/telekinesis-illusion/abc/` (`--root` changes this):
+`prepare` can be run again: the quality checks resume where they stopped, and prepared models are
+skipped.
 
-- `raw/`: verified archives. Each has a `.verified` marker with its MD5 and size.
+Outputs go under `<root>/raw/abc/`:
+
+- `archives/`: verified archives. Each has a `.verified` marker with its MD5 and size.
 - `lists/`: cached ABC download lists, `md5.yml` and `size.yml`.
-- `chunks/<chunk>/report_meta.md`: field summary and licence decisions.
-- `chunks/<chunk>/state/licence.jsonl`: licence decision and attribution of each model.
+- `chunks/<chunk>/report_meta.md`, `report_quality.md`: field summary, licence decisions and quality
+  results.
+- `chunks/<chunk>/state/`: licence decision, attribution and quality result of each model.
 - `logs/`: one log file per run.
+- `<index>.obj`: raw file of each converted model. The GLB files go to `<root>/processed/abc/`.
 
 The settings are in `configs/abc_pipeline.yaml`.
 

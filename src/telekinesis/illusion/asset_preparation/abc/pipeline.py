@@ -1,7 +1,10 @@
-"""Run the steps of the ABC pipeline on one chunk.
+"""Download the archives of one ABC chunk and run the ``meta`` step on it.
 
-The ``meta`` step downloads a chunk's metadata, summarises every field and
-decides the licence status of each model. It writes ``report_meta.md`` and
+``download_chunk`` downloads and verifies the chunk's meta, step and obj
+archives. The steps only read these verified archives and never download.
+
+The ``meta`` step summarises every field of the chunk's metadata and decides
+the licence status of each model. It writes ``report_meta.md`` and
 ``state/licence.jsonl`` into the chunk directory. The later steps read the
 licence state and only process allowed models.
 """
@@ -17,6 +20,7 @@ from typing import Any
 import httpx
 import yaml
 from loguru import logger
+from tqdm import tqdm
 
 from telekinesis.illusion.asset_preparation.abc import (
     download,
@@ -29,9 +33,6 @@ from telekinesis.illusion.asset_preparation.abc import (
     state,
 )
 
-DEFAULT_ROOT = Path(
-    "~/.cache/telekinesis/telekinesis-illusion/abc"
-).expanduser()
 CONFIG_DIR = Path(__file__).parent / "configs"
 DEFAULT_CONFIG = CONFIG_DIR / "abc_pipeline.yaml"
 DEFAULT_POLICY = CONFIG_DIR / "abc_licence_policy.yaml"
@@ -142,9 +143,9 @@ class ChunkPaths:
         return self.root / "lists"
 
     @property
-    def raw_dir(self) -> Path:
-        """Verified archives."""
-        return self.root / "raw"
+    def archives_dir(self) -> Path:
+        """Downloaded and verified archives."""
+        return self.root / "archives"
 
     @property
     def chunk_dir(self) -> Path:
@@ -186,63 +187,116 @@ class ChunkPaths:
         """Report of the quality step."""
         return self.chunk_dir / "report_quality.md"
 
+    def verified_archive_path(self, archive: sources.ArchiveFile) -> Path:
+        """Return the path of a downloaded and verified archive of the chunk.
+
+        Raises:
+            FileNotFoundError: If the archive is missing or not verified.
+        """
+        path = self.archives_dir / archive.filename
+        if not download.is_verified(path, archive):
+            raise FileNotFoundError(
+                f"'{path}' is missing or unverified; run 'download --chunk "
+                f"{self.chunk}' with the same root first."
+            )
+        return path
+
+
+def download_chunk(
+    paths: ChunkPaths,
+    config: PipelineConfig,
+    client: httpx.Client,
+    dry_run: bool = False,
+) -> None:
+    """Download and verify the meta, step and obj archives of a chunk.
+
+    Archives that are already verified are not downloaded again. The download
+    lists and checksums are cached in the lists directory.
+
+    Args:
+        paths: Directories of the chunk.
+        config: Pipeline settings.
+        client: HTTP client.
+        dry_run: Only log the archives to download and their size; download
+            only the list files.
+
+    Raises:
+        download.InsufficientDiskSpaceError: If the disk is too full.
+        download.DownloadError: If an archive cannot be downloaded.
+    """
+    archives = [
+        archive
+        for fmt in ("meta", "step", "obj")
+        for archive in sources.load_archives(
+            fmt, [paths.chunk], paths.lists_dir, client
+        )
+    ]
+    missing = [
+        archive
+        for archive in archives
+        if not download.is_verified(
+            paths.archives_dir / archive.filename, archive
+        )
+    ]
+    missing_bytes = sum(archive.size for archive in missing)
+    if dry_run:
+        logger.info(
+            f"[dry run] download {[archive.filename for archive in missing]} "
+            f"({missing_bytes / 1e9:.2f} GB) into '{paths.archives_dir}'."
+        )
+        return
+    download.ensure_disk_space(
+        paths.root, missing_bytes, int(config.reserve_gb * 1e9)
+    )
+    download.download_archives(
+        archives,
+        paths.archives_dir,
+        client,
+        workers=config.download_workers,
+        retries=config.retries,
+        backoff_seconds=config.backoff_seconds,
+    )
+    logger.info(
+        f"Chunk {paths.chunk:04d}: archives verified in "
+        f"'{paths.archives_dir}'."
+    )
+
 
 def run_meta_step(
     paths: ChunkPaths,
     config: PipelineConfig,
     policy_path: Path,
     client: httpx.Client,
-    dry_run: bool = False,
 ) -> dict[str, int]:
-    """Download a chunk's metadata, inspect it and apply the licence policy.
+    """Inspect a chunk's metadata and apply the licence policy.
 
     Args:
         paths: Directories of the chunk.
         config: Pipeline settings.
         policy_path: Licence policy YAML file.
-        client: HTTP client.
-        dry_run: Only log the planned actions.
+        client: HTTP client; it downloads the list files if they are not
+            cached yet.
 
     Returns:
         The number of models per licence status.
 
     Raises:
         ValueError: If the policy is invalid.
-        download.InsufficientDiskSpaceError: If the disk is too full.
-        download.DownloadError: If the archive cannot be downloaded.
+        FileNotFoundError: If the chunk's meta archive is not downloaded.
+        download.InsufficientDiskSpaceError: If the disk is too full to
+            extract the metadata.
     """
     policy = licence.load_policy(policy_path)
     (archive,) = sources.load_archives(
         "meta", [paths.chunk], paths.lists_dir, client
     )
+    archive_path = paths.verified_archive_path(archive)
     meta_dir = paths.extracted_dir / "meta"
-    if dry_run:
-        verified = download.is_verified(
-            paths.raw_dir / archive.filename, archive
-        )
-        logger.info(
-            f"[dry run] {'use verified' if verified else 'download'} "
-            f"'{archive.filename}' ({archive.size / 1e6:.1f} MB) into "
-            f"'{paths.raw_dir}'; extract it into '{meta_dir}'; apply "
-            f"'{policy_path}'; write '{paths.licence_state}' and "
-            f"'{paths.meta_report}'; delete '{meta_dir}'."
-        )
-        return {}
-
     download.ensure_disk_space(
         paths.root,
-        archive.size * (1 + config.extract_factor.get("meta", 60.0)),
+        archive.size * config.extract_factor.get("meta", 60.0),
         int(config.reserve_gb * 1e9),
     )
-    archive_paths = download.download_archives(
-        [archive],
-        paths.raw_dir,
-        client,
-        workers=1,
-        retries=config.retries,
-        backoff_seconds=config.backoff_seconds,
-    )
-    archive_path = archive_paths[archive.filename]
     model_files = extract.list_model_files(archive_path)
     shutil.rmtree(meta_dir, ignore_errors=True)
     extract.extract_members(
@@ -290,7 +344,9 @@ def _decide_licences(
     """
     records = []
     all_fields = []
-    for index, members in model_files.items():
+    for index, members in tqdm(
+        model_files.items(), desc="Licence decisions", unit="model"
+    ):
         record = {
             "index": index,
             "document_id": None,

@@ -268,21 +268,27 @@ def simulate_physics(
                            This is more accurate than using the surface area (default), but requires a watertight mesh.
     :return: A dict containing for every active object the shift that was added to their origins.
     """
-    # Shift the origin of all objects to their center of mass to make the simulation more realistic
-    origin_shift = {}
-    for obj in get_all_mesh_objects():
-        if obj.has_rigidbody_enabled():
-            prev_origin = obj.get_origin()
-            new_origin = obj.set_origin(
-                mode="ORIGIN_CENTER_OF_VOLUME"
-                if use_volume_com
-                else "CENTER_OF_MASS"
-            )
-            origin_shift[obj.get_name()] = new_origin - prev_origin
+    # Shift the origin of all objects to their center of mass to make the simulation more realistic.
+    # Linked duplicates share their mesh. One origin_set over all bodies shifts each shared mesh once
+    # and moves every selected object that uses it, so no object changes its world pose.
+    objects = [obj for obj in get_all_mesh_objects() if obj.has_rigidbody_enabled()]
+    previous_origins = {obj.get_name(): obj.get_origin() for obj in objects}
+    with bpy.context.temp_override(
+        selected_editable_objects=[obj.blender_obj for obj in objects]
+    ):
+        bpy.ops.object.origin_set(
+            type="ORIGIN_CENTER_OF_VOLUME"
+            if use_volume_com
+            else "ORIGIN_CENTER_OF_MASS"
+        )
+    origin_shift = {
+        obj.get_name(): obj.get_origin() - previous_origins[obj.get_name()]
+        for obj in objects
+    }
 
-            # TODO: Currently not required as the scale of all objects is assumed to be 1
-            # Persist mesh scaling as having a scale != 1 can make the simulation unstable
-            # obj.persist_transformation_into_mesh(location=False, rotation=False, scale=True)
+    # TODO: Currently not required as the scale of all objects is assumed to be 1
+    # Persist mesh scaling as having a scale != 1 can make the simulation unstable
+    # obj.persist_transformation_into_mesh(location=False, rotation=False, scale=True)
 
     # Configure simulator
     bpy.context.scene.rigidbody_world.substeps_per_frame = substeps_per_frame

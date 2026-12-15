@@ -23,9 +23,9 @@ from typing import Any
 
 import httpx
 from loguru import logger
+from tqdm import tqdm
 
 from telekinesis.illusion.asset_preparation.abc import (
-    download,
     extract,
     mesh_quality,
     report,
@@ -48,24 +48,22 @@ def run_quality_step(
     config: PipelineConfig,
     client: httpx.Client,
     workers: int | None = None,
-    dry_run: bool = False,
 ) -> dict[str, int]:
     """Check the models of a chunk that the licence step selected.
 
     Args:
         paths: Directories of the chunk.
         config: Pipeline settings.
-        client: HTTP client.
+        client: HTTP client; it downloads the list files if they are not
+            cached yet.
         workers: Worker processes; ``None`` uses the config value.
-        dry_run: Only log the planned actions.
 
     Returns:
         The number of models per quality result.
 
     Raises:
-        FileNotFoundError: If the ``meta`` step has not run.
-        download.InsufficientDiskSpaceError: If the disk is too full.
-        download.DownloadError: If an archive cannot be downloaded.
+        FileNotFoundError: If the ``meta`` step has not run, or the chunk's
+            step or obj archive is not downloaded.
     """
     if not paths.licence_state.exists():
         raise FileNotFoundError(
@@ -83,37 +81,9 @@ def run_quality_step(
             fmt, [paths.chunk], paths.lists_dir, client
         )
     }
-    missing = [
-        archive
-        for archive in archives.values()
-        if not download.is_verified(paths.raw_dir / archive.filename, archive)
-    ]
-    if dry_run:
-        logger.info(
-            f"[dry run] {len(licences):,} models with licence status in "
-            f"{list(config.process_statuses)}; download "
-            f"{[archive.filename for archive in missing]} "
-            f"({sum(archive.size for archive in missing) / 1e9:.2f} GB) into "
-            f"'{paths.raw_dir}'; write '{paths.quality_state}' and "
-            f"'{paths.quality_report}'."
-        )
-        return {}
-
-    download.ensure_disk_space(
-        paths.root,
-        sum(archive.size for archive in missing),
-        int(config.reserve_gb * 1e9),
-    )
-    archive_paths = download.download_archives(
-        list(archives.values()),
-        paths.raw_dir,
-        client,
-        workers=config.download_workers,
-        retries=config.retries,
-        backoff_seconds=config.backoff_seconds,
-    )
-    step_path = archive_paths[archives["step"].filename]
-    obj_path = archive_paths[archives["obj"].filename]
+    step_path = paths.verified_archive_path(archives["step"])
+    obj_path = paths.verified_archive_path(archives["obj"])
+    logger.info(f"Listing '{step_path.name}' and '{obj_path.name}'.")
     step_members = _single_members(extract.list_model_files(step_path))
     obj_members = _single_members(extract.list_model_files(obj_path))
     workers = workers if workers is not None else config.quality_workers
@@ -227,6 +197,12 @@ def _process_archive(
     with (
         state.open_progress(progress_path) as progress,
         concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool,
+        tqdm(
+            total=len(members),
+            initial=len(members) - len(todo),
+            desc=archive_path.name,
+            unit="model",
+        ) as bar,
     ):
 
         def collect(block: bool) -> None:
@@ -247,8 +223,7 @@ def _process_archive(
                 record = {"index": index, **result}
                 done[index] = record
                 state.append_jsonl(progress, record)
-                if len(done) % 500 == 0:
-                    logger.info(f"'{archive_path.name}': {len(done):,} done.")
+                bar.update()
 
         def handle(member: str, data: bytes) -> None:
             nonlocal in_flight

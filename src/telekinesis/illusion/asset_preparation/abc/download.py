@@ -18,6 +18,7 @@ from pathlib import Path
 
 import httpx
 from loguru import logger
+from tqdm import tqdm
 
 from telekinesis.illusion.asset_preparation.abc.sources import ArchiveFile
 
@@ -191,11 +192,19 @@ def _download_once(
     try:
         with client.stream("GET", archive.url) as response:
             response.raise_for_status()
-            with part.open("wb") as file:
+            with part.open("wb") as file, tqdm(
+                total=archive.size,
+                unit="B",
+                unit_scale=True,
+                unit_divisor=1024,
+                desc=archive.filename,
+                leave=False,
+            ) as progress:
                 for block in response.iter_bytes(_CHUNK_BYTES):
                     file.write(block)
                     digest.update(block)
                     size += len(block)
+                    progress.update(len(block))
         if size != archive.size:
             raise ChecksumError(f"size {size} B, expected {archive.size} B")
         if digest.hexdigest() != archive.md5:

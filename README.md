@@ -185,8 +185,27 @@ lens "/path/to/synthetic/dataset"
 > [!NOTE]
 > `telekinesis-lens` is under active development. If you run into a bug or have feedback, please open an issue. We'd love to hear from you!
 
-## Benchmarks
-Coming soon! ;^)
+## Benchmarks: synthetic vs. real training data
+
+We trained the same instance-segmentation model, RF-DETR Seg-Medium, twice: once only on `telekinesis-illusion` synthetic images and once only on real images. Both models were then evaluated on the same held-out set of real camera images.
+
+| | Synthetic (`telekinesis-illusion`) | Real |
+|---|---|---|
+| Training images | 3,500 synthetic, **0 real** | 281 real |
+| Evaluation set | 79 real images, 710 objects, 4 classes | same |
+
+| Metric (real evaluation set) | Synthetic only | Real only | Synthetic / Real |
+|---|---:|---:|---:|
+| Mask mAP@50 | 0.883 | 0.973 | 91% |
+| Box mAP@50 | 0.898 | 0.982 | 91% |
+| Mask mAP@50:95 | 0.601 | 0.731 | 82% |
+| Box mAP@50:95 | 0.645 | 0.828 | 78% |
+| Recall @ 0.5 confidence | 0.862 | 0.966 | 89% |
+| Precision @ 0.5 confidence | 0.809 | 0.984 | 82% |
+| F1 @ best threshold | 0.854 | 0.976 | 88% |
+| Objects found at any confidence | 0.956 | 0.979 | 98% |
+
+*Setup: both models are RF-DETR Seg-Medium. Detections are matched to annotations at mask IoU 0.5. Recall, precision and F1 are measured at a confidence of 0.5, except "F1 @ best threshold", which uses each model's best threshold (0.7 for synthetic, 0.6 for real). The real-data model's checkpoint was chosen on this evaluation set.*
 
 ## Tested configurations
 
