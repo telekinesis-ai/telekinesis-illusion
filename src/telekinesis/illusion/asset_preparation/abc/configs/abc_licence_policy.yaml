@@ -1,0 +1,35 @@
+# Licence policy of the ABC pipeline. See abc/licence.py for the semantics.
+#
+# TODO(licence): commercial use is NOT verified. The ABC metadata cannot show
+# two conditions of the Onshape Terms of Use, section 1(g)(ii): whether a
+# document has a LICENSE tab, and whether its owner is on the Free plan. No
+# model is allowed until that is resolved. See abc/README.md, section
+# "TODO: licence verification".
+#
+# Rules are tried in order; the first rule whose conditions all hold decides.
+# A rule that uses a missing, empty or ambiguous field ends the evaluation with
+# needs_review. A model is never allowed by default.
+#
+# Operators: equals, in, contains (list membership), regex, date_gte, date_lt.
+version: 1
+default: needs_review
+attribution_fields:
+  - owner.name
+  - owner.id
+  - createdBy.name
+  - id
+  - href
+  - name
+  - createdAt
+rules:
+  # Education-plan users are not Free Plan Users, so the public-document
+  # licence of section 1(g)(ii)(2) does not cover their documents.
+  - name: education_plan
+    status: excluded
+    when:
+      - {field: createdWithEducationPlan, op: equals, value: true}
+  # owner.type 1 is a company, which points to a paid account.
+  - name: company_owner
+    status: needs_review
+    when:
+      - {field: owner.type, op: equals, value: 1}

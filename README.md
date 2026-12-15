@@ -12,7 +12,7 @@
     <a href="https://docs.telekinesis.ai">
       <img src="https://img.shields.io/badge/docs-telekinesis.ai-blue" />
     </a>
-    <a href="LICENSE">
+    <a href="https://github.com/telekinesis-ai/telekinesis-illusion/blob/main/LICENSE">
       <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green" />
     </a>
   </p>
@@ -36,9 +36,9 @@
 
 `telekinesis-illusion` is a python package for procedurally generating physically simulated synthetic datasets for training computer vision models in robotics applications.
 
-Open source under [GPL-3.0-or-later](LICENSE).
+Open source under [GPL-3.0-or-later](https://github.com/telekinesis-ai/telekinesis-illusion/blob/main/LICENSE).
 
-Full documentation: [Telekinesis Agentic OS: Illusion](https://docs.telekinesis.ai/data-engine/synthetic-datasets/overview.html).
+Full documentation: [Telekinesis Agentic OS: Illusion](https://docs.telekinesis.ai/data-engine/synthetic-data-generation/overview.html).
 
 | Synthetic | Segmentation | Depth |
 |:---------:|:------------:|:-----:|
@@ -158,7 +158,7 @@ The bin-picking worker uses the bundled
 options.
 
 The example sources are in
-[`src/telekinesis/illusion/examples/`](src/telekinesis/illusion/examples/).
+[`src/telekinesis/illusion/examples/`](https://github.com/telekinesis-ai/telekinesis-illusion/tree/main/src/telekinesis/illusion/examples).
 To adapt an example, copy the script or the YAML config and edit the copy.
 
 ### View generated datasets
@@ -185,8 +185,40 @@ lens "/path/to/synthetic/dataset"
 > [!NOTE]
 > `telekinesis-lens` is under active development. If you run into a bug or have feedback, please open an issue. We'd love to hear from you!
 
-## Benchmarks
-Coming soon! ;^)
+## Public 3D model datasets
+
+The package includes scripts that download 3D models from public datasets and prepare them as
+normalized GLB files for use in worker configs:
+
+| Dataset | Script | License |
+|---|---|---|
+| [Google Scanned Objects](https://research.google/blog/scanned-objects-by-google-research-a-dataset-of-3d-scanned-common-household-items/) | `python -m telekinesis.illusion.scripts.prepare_gso_assets` | CC-BY 4.0 |
+| [ABC](https://deep-geometry.github.io/abc-dataset/) | `python -m telekinesis.illusion.scripts.prepare_abc_assets` | Not cleared for commercial use |
+
+The [asset preparation guide](https://github.com/telekinesis-ai/telekinesis-illusion/blob/main/src/telekinesis/illusion/asset_preparation/GUIDE.md)
+describes the commands, the asset layout and index, model IDs, and licensing.
+
+## Benchmarks: synthetic vs. real training data
+
+We trained the same instance-segmentation model, RF-DETR Seg-Medium, twice: once only on `telekinesis-illusion` synthetic images and once only on real images. Both models were then evaluated on the same held-out set of real camera images.
+
+| | Synthetic (`telekinesis-illusion`) | Real |
+|---|---|---|
+| Training images | 3,500 synthetic, **0 real** | 281 real |
+| Evaluation set | 79 real images, 710 objects, 4 classes | same |
+
+| Metric (real evaluation set) | Synthetic only | Real only | Synthetic / Real |
+|---|---:|---:|---:|
+| Mask mAP@50 | 0.883 | 0.973 | 91% |
+| Box mAP@50 | 0.898 | 0.982 | 91% |
+| Mask mAP@50:95 | 0.601 | 0.731 | 82% |
+| Box mAP@50:95 | 0.645 | 0.828 | 78% |
+| Recall @ 0.5 confidence | 0.862 | 0.966 | 89% |
+| Precision @ 0.5 confidence | 0.809 | 0.984 | 82% |
+| F1 @ best threshold | 0.854 | 0.976 | 88% |
+| Objects found at any confidence | 0.956 | 0.979 | 98% |
+
+*Setup: both models are RF-DETR Seg-Medium. Detections are matched to annotations at mask IoU 0.5. Recall, precision and F1 are measured at a confidence of 0.5, except "F1 @ best threshold", which uses each model's best threshold (0.7 for synthetic, 0.6 for real). The real-data model's checkpoint was chosen on this evaluation set.*
 
 ## Tested configurations
 
@@ -210,7 +242,7 @@ Find the documentation for Illusion at: [Telekinesis Agentic OS: Illusion](https
   author = {Telekinesis GmbH},
   title  = {Telekinesis-Illusion: Synthetic Data Generation for Robotics},
   year   = {2026},
-  url    = {https://gitlab.com/telekinesis/illusion},
+  url    = {https://github.com/telekinesis-ai/telekinesis-illusion},
   note   = {GPL-3.0-or-later}
 }
 ```

@@ -8,6 +8,59 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 
 ### Added
 
+- ABC dataset preparation, per chunk. `python -m
+  telekinesis.illusion.scripts.prepare_abc_assets download --chunk <chunk>
+  --root <root>` downloads and verifies the chunk's meta, step and obj
+  archives into `<root>/raw/abc/archives/`. `download` and every step of
+  `prepare` show progress bars. `prepare --chunk <chunk>
+  --root <root>` requires these archives. It decides each model's
+  licence status, checks the STEP files and obj meshes, converts the models
+  that pass to GLB files in meters, keeping their real size, with their
+  bottom at z = 0, and records them in the shared asset index as source
+  `abc`. `--max-models` limits the number of converted models. Reports and
+  state of the chunk go to `<root>/raw/abc/chunks/<chunk>/`. ABC models are
+  not cleared for commercial use.
+- Google Scanned Objects preparation. `python -m
+  telekinesis.illusion.scripts.prepare_gso_assets --root <root>` downloads
+  all CC-BY 4.0 models of the Gazebo Fuel listing, or one page of it with
+  `--page` and `--page-size`, and converts each to a GLB file in meters, keeping its real
+  size, with its bottom at z = 0.
+- Floor-drop config sampling. `python -m
+  telekinesis.illusion.scripts.sample_floor_drop_config --root <root>
+  --output <config>` picks random processed ABC and Google Scanned Objects
+  models from the asset index (`--num-abc`, `--num-gso`, default 5 each;
+  `--seed` for reproducible picks) and writes a BOP worker config that
+  drops `--instances MIN MAX` instances of each onto a floor. Every model is
+  a part labeled with its model ID. Google Scanned Objects keep their
+  scanned textures; ABC models get procedural metal. The scene is set in
+  the new template `examples/configs/floor_drop_bop_template.yaml`.
+- `src/telekinesis/illusion/scripts/prepare_assets_and_generate_floor_drop.bat`
+  in the repository prepares Google Scanned Objects and ABC models, samples
+  a floor-drop config and generates its dataset in one run on Windows,
+  stopping at the first step that fails. The asset root, model counts, ABC
+  chunk and config path are set at the top of the file.
+- Shared asset layout and index for asset preparation. Raw files go to
+  `<root>/raw/<source>/`, prepared models with their `ATTRIBUTION.json` to
+  `<root>/processed/<source>/`, and
+  `<root>/index.jsonl` records the attribution, versions, raw file and
+  processing status of every asset of all sources. Already prepared assets
+  are skipped; an asset is processed again when its raw file, its source
+  version or the processing version changes. New sources subclass
+  `asset_preparation.source.AssetSource`. `asset_preparation.index.AssetIndex`
+  reads and filters the index.
+- Model IDs of prepared assets. `<root>/model_ids.jsonl` gives every
+  distinct raw file a model ID, unique across all sources and counted up
+  from 1, keyed by the file's SHA-256 checksum. Entries are only added; a
+  changed raw file gets a new ID. Each index record holds the `category_id`
+  of its raw file, to be used as the model's `category_id` in the worker
+  config, and the `processed_sha256` of its GLB file. Users who copy the same
+  `model_ids.jsonl` into their asset root before running get the same IDs
+  for the same raw files. An ID list that holds an ID or a checksum twice is
+  rejected. The category given by the source is the record's
+  `source_category`. `asset_preparation.model_ids.ModelIdList` reads and
+  extends the ID list.
+- `prepare_model` accepts `target_size=None`, which keeps the model's size,
+  and `import_options`, which are passed to the Blender importer.
 - `models[].model_path` in worker YAML accepts the https URL of a public S3
   object, e.g. `https://<bucket>.s3.<region>.amazonaws.com/<key>.glb`. The
   file is downloaded once to
@@ -71,6 +124,13 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 
 ### Changed
 
+- **Breaking:** `manifest.write_manifest(output_dir, prepared)` and
+  `manifest.MODELS_FILE` are removed, and asset preparation no longer writes
+  `models.yaml`. `manifest.write_attribution(output_dir, root, records,
+  dataset_attribution)` writes only `ATTRIBUTION.json`, from index records of
+  processed assets whose `processed_path` is relative to `root`. To
+  migrate, list the models in the worker config's `models` section; find
+  processed models with `asset_preparation.index.AssetIndex`.
 - `SyntheticDataGenerator.generate(save_blender_scene=True)` saves the first
   scene of the call, right after it is rendered, instead of the last one.
 - A model file holding several meshes is merged into one mesh in the file's
@@ -175,6 +235,14 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
 
 ### Fixed
 
+- Physics no longer displaces instances of a model that has several
+  instances in a scene. Moving the origins to the center of mass before the
+  simulation shifted the mesh shared by the instances once per instance, so
+  all but one instance started the simulation moved by the center-of-mass
+  offset (often several centimeters) and kept an offset from their simulated
+  pose afterwards. Models started inside each other and the floor, and
+  settled interpenetrating. `physics.use_volume_com: true` no longer fails
+  with an unknown origin mode.
 - The docstrings of `Model.set_rotation()` and `Model.get_rotation()` state
   that the XYZ Euler angles are in radians. The quickstart examples, the
   `ModelPoseRandomizer` docstring example and the random pose sampling of

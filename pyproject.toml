@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telekinesis-illusion"
-version = "0.4.3"
+version = "0.4.4"
 description = "A synthetic data generation package."
 readme = "README.md"
 requires-python = "~=3.11.0"
@@ -56,6 +56,9 @@ dev = [
     "pytest-cov>=5.0.0",
     "pytest-benchmark>=4.0.0",
 ]
+abc = [
+    "py7zr>=0.22",
+]
 docs = [
     "mkdocs>=1.6,<2",
     "mkdocstrings[python]>=0.25,<1",
@@ -88,6 +91,9 @@ exclude = [
     "LICENSE.upstream",
     "resources/**/*",
     "external/vhacd/*.sh",
+]
+"telekinesis.illusion.asset_preparation.abc" = [
+    "configs/*.yaml",
 ]
 "telekinesis.illusion.examples" = [
     "configs/*.yaml",

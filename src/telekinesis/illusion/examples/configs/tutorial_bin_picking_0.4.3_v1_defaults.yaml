@@ -1,0 +1,101 @@
+# USD bin picking with the defaults: a USD part dropped into a plastic bin on
+# a table. Only the settings the scene needs are given. Everything else uses
+# the default of its config class.
+
+dataset:
+  name: usd_bin_picking_defaults_0.4.3_v1
+  num_images: 5
+  shard:
+    size: 100
+  writer:
+    # The default only merges the shards without exporting a dataset.
+    dataset_format: coco
+
+renderer:
+  # Blender's default sample count renders far slower.
+  samples: 128
+
+# Calibrated RealSense intrinsics. The camera pose distances below are chosen
+# for this field of view.
+camera:
+  image_width: 848
+  image_height: 480
+  intrinsics: [435.46856689453125, 434.5237731933594, 420.7252502441406, 244.55136108398438]
+
+# Physics is off by default; the parts have to fall into the bin.
+physics:
+  active: true
+
+# Parts are dropped 3-12 cm above the bin; the default height is 0.
+pose_sampling:
+  min_height: 0.03
+  max_height: 0.12
+
+# Relative model paths are resolved against the default asset directory;
+# absolute paths are used as given.
+models:
+  - model_name: MO-GR-011-0090
+    model_path: https://assets.telekinesis.ai/usd/props/vention_parts/MO-GR-011-0090.usd
+    groups: [part]
+    active_in_simulation: true
+    # Keeps the materials of the USD file.
+    material_preprocessing: preserve
+
+  - model_name: plastic_bin_3
+    model_path: models/environment/bins/plastic_bin_3.glb
+    groups: [container]
+    category_name: distractor
+    # The parts must collide with the inside of the bin, not its hull.
+    collision_shape: MESH
+    location: [0.25503, 0.44173, 0.0]
+
+  # The tabletop (z 0.367 in the file) is moved under the bin bottom
+  # (z -0.095), with the bin beside the robot mount. MESH collision, since
+  # the table's bounding box would enclose the bin.
+  - model_name: table
+    model_path: https://assets.telekinesis.ai/usd/props/tables/vention_table.usd
+    groups: [environment]
+    category_name: distractor
+    collision_shape: MESH
+    # Keeps the materials of the USD file.
+    material_preprocessing: preserve
+    location: [0.49, 0.221, -0.462]
+
+randomizers:
+  instance:
+    part:
+      counts:
+        MO-GR-011-0090: [1, 15]
+    container:
+      counts:
+        plastic_bin_3: [1, 1]
+    environment:
+      counts:
+        table: [1, 1]
+
+  material:
+    # Plain blue plastic.
+    bins:
+      target_models: [plastic_bin_3]
+      mode: model
+      materials:
+        - preset: plastic
+          color_sampling: segment
+          parameters:
+            base_color:
+              - [0.02, 0.04, 0.08, 1.0]
+              - [0.08, 0.1, 0.15, 1.0]
+
+  # The HDRI background is the only light source; no lights are declared.
+  background:
+    groups: [indoor/industrial, indoor/misc]
+
+  # Straight above the bin: bin location plus the framing offset
+  # (0.08, -0.0139, -0.04). Without parameters the camera frames every
+  # visible model, including the whole table.
+  camera_pose:
+    params:
+      point_of_interst: [0.33503, 0.42783, -0.04]
+      volume_center: [0.33503, 0.42783, -0.04]
+      volume_size: [0.06, 0.06, 0.15]
+      distance_range: [0.35, 0.65]
