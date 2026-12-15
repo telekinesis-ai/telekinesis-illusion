@@ -195,6 +195,8 @@ normalized GLB files for use in worker configs:
 | [Google Scanned Objects](https://research.google/blog/scanned-objects-by-google-research-a-dataset-of-3d-scanned-common-household-items/) | `python -m telekinesis.illusion.scripts.prepare_gso_assets` | CC-BY 4.0 |
 | [ABC](https://deep-geometry.github.io/abc-dataset/) | `python -m telekinesis.illusion.scripts.prepare_abc_assets` | Not cleared for commercial use |
 
+ABC preparation requires the `abc` extra: `python -m pip install "telekinesis-illusion[abc]"`.
+
 The [asset preparation guide](https://github.com/telekinesis-ai/telekinesis-illusion/blob/main/src/telekinesis/illusion/asset_preparation/GUIDE.md)
 describes the commands, the asset layout and index, model IDs, and licensing.
 

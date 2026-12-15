@@ -32,6 +32,14 @@ python -m telekinesis.illusion.scripts.prepare_gso_assets --root E:/assets
 
 ### ABC
 
+ABC archives are 7z files. Install the `abc` extra once before preparing ABC models:
+
+```bash
+python -m pip install "telekinesis-illusion[abc]"
+```
+
+From a source checkout, use `python -m pip install -e ".[abc]"`.
+
 Download ABC chunk 14 and prepare the first 20 of its models that pass the quality checks:
 
 ```bash
@@ -70,7 +78,7 @@ src\telekinesis\illusion\scripts\prepare_assets_and_generate_floor_drop.bat
 ```
 
 The script activates the `telekinesis-illusion` conda environment and stops at the first step that
-fails. It can be run again: prepared models and downloaded archives are skipped.
+fails. The environment must have the `abc` extra installed, see [ABC](#abc). It can be run again: prepared models and downloaded archives are skipped.
 
 With the default settings (20 Google Scanned Objects, ABC chunk 14, 20 ABC models), the asset root
 holds approximately 6.33 GB after the run. Most of it is the raw ABC chunk archives.

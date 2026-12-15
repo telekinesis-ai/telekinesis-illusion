@@ -12,9 +12,18 @@ import re
 from collections.abc import Callable, Collection
 from pathlib import Path, PurePosixPath
 
-import py7zr
-import py7zr.io
 from tqdm import tqdm
+
+# py7zr comes with the optional 'abc' extra, which the rest of the package
+# does not need.
+try:
+    import py7zr
+    import py7zr.io
+except ModuleNotFoundError as error:
+    raise ModuleNotFoundError(
+        "ABC preparation requires the 'abc' extra. Install it with "
+        "'python -m pip install \"telekinesis-illusion[abc]\"'."
+    ) from error
 
 _MODEL_DIR = re.compile(r"^\d{8}$")
 

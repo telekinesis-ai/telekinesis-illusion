@@ -12,8 +12,16 @@ The pipeline never contacts Onshape.
 
 ## Installation
 
+The pipeline reads the 7z archives with py7zr, which comes with the `abc` extra:
+
 ```bash
-pip install -e ".[abc]"   # adds py7zr
+python -m pip install "telekinesis-illusion[abc]"
+```
+
+From a source checkout:
+
+```bash
+python -m pip install -e ".[abc]"
 ```
 
 ## Usage
@@ -30,7 +38,7 @@ only reads these archives and fails if they are missing; it runs these steps in 
 |---|---|---|
 | licence | done | Summarises every metadata field. Applies `configs/abc_licence_policy.yaml`. |
 | quality | done | Reads units, topology and surface types from STEP, and checks and measures the obj meshes. Whole chunk, whatever `--max-models` is. |
-| conversion | done | Converts the obj meshes that passed the quality step to GLB files in meters and records them in the shared asset index (see [../README.md](../README.md)). `--max-models` limits the number of models. |
+| conversion | done | Converts the obj meshes that passed the quality step to GLB files in meters and records them in the shared asset index (see [../GUIDE.md](../GUIDE.md)). `--max-models` limits the number of models. |
 | dedup | planned | Removes exact and near duplicates using CAD-native signatures. Writes `usable_models.yaml`. |
 
 `prepare` can be run again: the quality checks resume where they stopped, and prepared models are
