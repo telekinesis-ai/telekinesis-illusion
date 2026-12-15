@@ -19,7 +19,9 @@ This file follows the [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) f
   bottom at z = 0, and records them in the shared asset index as source
   `abc`. `--max-models` limits the number of converted models. Reports and
   state of the chunk go to `<root>/raw/abc/chunks/<chunk>/`. ABC models are
-  not cleared for commercial use.
+  not cleared for commercial use. ABC preparation requires the new `abc`
+  extra, `python -m pip install "telekinesis-illusion[abc]"`; without it,
+  the ABC commands fail with an error that names this install command.
 - Google Scanned Objects preparation. `python -m
   telekinesis.illusion.scripts.prepare_gso_assets --root <root>` downloads
   all CC-BY 4.0 models of the Gazebo Fuel listing, or one page of it with

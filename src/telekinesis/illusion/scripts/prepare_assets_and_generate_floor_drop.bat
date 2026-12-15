@@ -9,8 +9,10 @@ rem   5. Generate the dataset of that config.
 rem
 rem The run stops at the first step that fails. Every step can be run again:
 rem prepared models and downloaded archives are skipped. Requires the
-rem telekinesis-illusion conda environment. Paths are relative to the current
-rem directory, where the dataset is written to output/.
+rem telekinesis-illusion conda environment with the abc extra installed:
+rem   python -m pip install "telekinesis-illusion[abc]"
+rem Paths are relative to the current directory, where the dataset is written
+rem to output/.
 
 setlocal
 

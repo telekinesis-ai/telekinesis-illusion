@@ -1,0 +1,3 @@
+# cmd.exe misreads batch files with LF line endings. Store them with CRLF, so
+# clones, GitHub downloads and raw files all keep CRLF.
+*.bat -text
