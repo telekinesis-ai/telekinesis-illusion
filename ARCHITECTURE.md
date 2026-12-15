@@ -54,9 +54,9 @@ rendered passes. The writer consumes that result without querying the live scene
 
 The diagram includes the system's entrypoints and asset families. This branch
 provides Python examples and YAML workers, with `BlenderEngine` as the engine
-implementation and `CocoWriter` as the concrete writer. Model loading currently
-uses single-mesh `ModelConfig` definitions; a URDF loader and a Blender extension
-entrypoint are not included in this source tree.
+implementation and `CocoWriter` and `BopWriter` as the concrete writers. Models
+are loaded from `ModelConfig` definitions; a URDF loader and the Blender
+extension entrypoint are not included in this source tree.
 
 ## Component responsibilities
 
@@ -66,12 +66,14 @@ entrypoint are not included in this source tree.
 | [Environment](src/telekinesis/illusion/core/environment.py) | Coordinates asset managers and shared Blender initialization and cleanup; owns the camera, lights, and live background. |
 | [ModelManager](src/telekinesis/illusion/core/model_manager.py) | Owns model definitions, annotation categories, pool preparation, instance activity, sample resets, and model cleanup state. |
 | [MaterialManager](src/telekinesis/illusion/core/material_manager.py) / [BackgroundManager](src/telekinesis/illusion/core/background_manager.py) | Register material and HDRI descriptors by name and selection group; MaterialManager also loads and caches Blender materials. |
+| [LightManager](src/telekinesis/illusion/core/light_manager.py) / [CameraManager](src/telekinesis/illusion/core/camera_manager.py) | Create the scene lights and the camera from their configs when they are added, and own them by name. |
 | Scene (realization) | The selected instances and sampled properties for one generation sample, including its camera views. |
 | [Randomizer](src/telekinesis/illusion/randomizer/randomizer.py) | Plans instance capacity and executes the rules that realize or update a scene in the environment. |
 | [BlenderEngine](src/telekinesis/illusion/core/engine.py) | Configures rendering and physics, simulates the scene, and produces captured batches. Uses `config.RenderConfig` and `config.PhysicsConfig`. |
 | [RenderResult](src/telekinesis/illusion/types/render_result.py) | Carries rendered pass data, category mappings, and capture metadata independently of the scene's lifetime. |
-| [Writer / CocoWriter](src/telekinesis/illusion/writer/writer.py) | Declares required segmentation attributes and writes a captured batch, returning the number of images written. |
+| [Writer / CocoWriter / BopWriter](src/telekinesis/illusion/writer/writer.py) | Declares required segmentation attributes and writes a captured batch, returning the number of images written. |
 | [sensor](src/telekinesis/illusion/sensor/) | Camera sensor and ISP simulation applied to rendered images. Models white-balance, noise, Bayer mosaic/demosaic, tone curves, and in-camera sharpening. Depends only on NumPy and OpenCV; can be used offline. |
+| [asset_preparation](src/telekinesis/illusion/asset_preparation/) | Downloads public model datasets and converts them into indexed GLB models before generation. |
 
 Workers assemble these components from configuration and manage runs or shards.
 Dataset merging, train/validation/test splitting, and format conversion happen
@@ -105,7 +107,9 @@ Explicit `generator.prepare()` supports setting fixed transforms before the
 first sample. Repeated preparation reuses existing pools while checking that
 they can satisfy the requested capacity. A caller using
 `clean_up_environment=False` owns the final `generator.clean_up()` call, including
-when a later operation fails.
+when a later operation fails. With `save_blender_scene=True`, the first scene of
+the call is saved as a `.blend` file in the writer's output directory after it
+is rendered.
 
 ## Environment assets and scene realizations
 
@@ -113,7 +117,15 @@ when a later operation fails.
 
 A [ModelConfig](src/telekinesis/illusion/config.py) is a frozen model
 reference and import configuration; constructing it validates its settings but
-does not import geometry. `Environment.add()` delegates model registration to
+does not import geometry. The
+[object loader](src/telekinesis/illusion/blender/loaders/object_loader.py)
+imports `.obj`, `.ply`, `.dae`, `.stl`, `.fbx`, `.glb`, `.gltf`, and USD
+(`.usd`, `.usda`, `.usdc`, `.usdz`) files; for USD only the meshes are kept. A
+model path can also be the https URL of a public S3 object;
+`resolve_asset_path()` in [utils/assets.py](src/telekinesis/illusion/utils/assets.py)
+downloads it once into `~/.cache/telekinesis/telekinesis-illusion/assets/public/`
+and reuses the cached file by name. Only single-file models are supported this
+way. `Environment.add()` delegates model registration to
 `environment.model_manager`, which checks that the file exists, rejects
 duplicate names, and resolves the annotation category, then returns a
 normalized copy without changing the input config. Existing environment
@@ -169,9 +181,11 @@ rigid-body participation, and the active model index. `begin_sample()` also
 delegates to the manager to deactivate the previous sample's instances.
 Calling a low-level hide operation alone does not perform that whole transition.
 
-The environment creates its camera, background, and asset managers during
-construction. Lights must be constructed after the environment. Its asset
-directory supplies the initial background and material registrations. Workers
+The environment creates its asset, light, and camera managers and its
+background during construction. Lights and the camera are created when their
+`LightConfig` or `CameraConfig` is added. The environment's asset directory
+only resolves relative asset paths, such as surface-imperfection directories;
+no assets are discovered from it. Workers
 resolve model paths against their configured asset directory; direct
 `ModelConfig` paths are relative to the working directory unless absolute.
 
@@ -203,7 +217,11 @@ calculation, and multiple nodes requesting the same model reserve additive
 capacity and select distinct available instances.
 
 Nodes cover instance counts, model poses, materials, HDRI backgrounds, light
-properties, light poses, and camera poses. Optional stage filtering supports
+properties, light poses, camera poses, and camera-mounted props.
+`CameraMountRandomizer` keeps mounted models at a fixed offset in camera space
+and excludes them from physics. Procedural material recipes can add wear (dust,
+edge wear, scratches) and surface imperfections, applied by the
+[material sources](src/telekinesis/illusion/randomizer/materials.py). Optional stage filtering supports
 partial scene updates; enabled nodes assigned to the default stage are never
 filtered out. Normal generation executes all enabled nodes.
 
@@ -259,6 +277,51 @@ compatibility before appending images, and retains registered categories even
 when absent from a particular image. Optional depth and normal passes can be
 captured by the engine, but `CocoWriter` does not export those arrays.
 
+`BopWriter` writes the BOP layout: `camera.json` and, per chunk, RGB images,
+16-bit depth, per-object `mask/` and `mask_visib/` images, `scene_gt.json`,
+`scene_gt_info.json`, and `scene_camera.json`. Object poses are derived from
+the captured camera and object world matrices. Full masks equal visible masks
+because occluded regions are not rendered again. The worker enables depth
+rendering when the BOP format is selected.
+
+Both writers accept a `color_transform` that maps each rendered RGB image to
+the written image. The worker builds it from its `SensorConfig` with
+`sensor.make_color_transform()`. The transform must not move pixels, because
+annotations are derived from the unchanged instance maps.
+
+## Asset preparation
+
+[asset_preparation/](src/telekinesis/illusion/asset_preparation/) turns public
+model datasets into models the generator can load. It runs before generation
+and does not use the environment. Every source subclasses
+[AssetSource](src/telekinesis/illusion/asset_preparation/source.py). The base
+class owns the flow in `run()`: list, download, convert, index. A source implements
+`list_assets()`, `raw_file_name()`, `download_asset()`, and `convert_asset()`.
+[GsoSource](src/telekinesis/illusion/asset_preparation/gso_source.py) prepares
+Google Scanned Objects.
+[AbcSource](src/telekinesis/illusion/asset_preparation/abc_source.py) prepares
+the ABC models of one chunk that pass the licence and quality steps of the
+[ABC pipeline](src/telekinesis/illusion/asset_preparation/abc/).
+
+All sources share one asset root:
+
+- `raw/<source>/` holds the downloaded raw files.
+- `processed/<source>/` holds GLB models in meters, at their real size, with
+  their bottom at z = 0, plus `ATTRIBUTION.json`.
+- `index.jsonl` records the attribution, versions, raw file, and processing
+  status of every asset. `AssetIndex` reads and filters it.
+- `model_ids.jsonl` assigns each distinct raw file, keyed by its SHA-256
+  checksum, a model ID. Index records use it as the `category_id` for worker
+  configs. `ModelIdList` reads and extends it.
+
+An asset is processed again only when its raw file, its source version, or the
+processing version changes. The
+[scripts/](src/telekinesis/illusion/scripts/) `prepare_abc_assets`,
+`prepare_gso_assets`, and `sample_floor_drop_config` are the command-line
+entrypoints. The last one picks prepared models from the index and writes a BOP
+worker config based on `examples/configs/floor_drop_bop_template.yaml`. Usage
+is described in [GUIDE.md](src/telekinesis/illusion/asset_preparation/GUIDE.md).
+
 ## Workers, shards, and dataset processing
 
 [BinPickingWorker](src/telekinesis/illusion/workers/bin_picking_worker.py)
@@ -311,7 +374,8 @@ configuration. Wrappers created inside a reverted block must not escape it.
 | [types/](src/telekinesis/illusion/types/) | Model instances, cameras, lights, material recipes, and captured results. |
 | [sampler/](src/telekinesis/illusion/sampler/) | Camera, grid, and region sampling used by randomizers and workers. |
 | [utils/](src/telekinesis/illusion/utils/) | Asset-path resolution and isolation from Blender user-extension packages. |
-| [viewer/](src/telekinesis/illusion/viewer/) | Optional inspection of generated datasets. |
+| [viewer/](src/telekinesis/illusion/viewer/) | Optional inspection of generated datasets: `shard_viewer` for COCO, `bop_viewer` for BOP images, depth, and masks. |
+| [scripts/](src/telekinesis/illusion/scripts/) | Command-line entrypoints for asset preparation and floor-drop config sampling. |
 
 The engine's `PhysicsConfig` and `RenderConfig` hold the simulation and render
 settings for every generation run.
