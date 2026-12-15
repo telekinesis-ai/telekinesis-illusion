@@ -12,7 +12,7 @@
     <a href="https://docs.telekinesis.ai">
       <img src="https://img.shields.io/badge/docs-telekinesis.ai-blue" />
     </a>
-    <a href="LICENSE">
+    <a href="https://github.com/telekinesis-ai/telekinesis-illusion/blob/main/LICENSE">
       <img src="https://img.shields.io/badge/license-GPL--3.0--or--later-green" />
     </a>
   </p>
@@ -36,9 +36,9 @@
 
 `telekinesis-illusion` is a python package for procedurally generating physically simulated synthetic datasets for training computer vision models in robotics applications.
 
-Open source under [GPL-3.0-or-later](LICENSE).
+Open source under [GPL-3.0-or-later](https://github.com/telekinesis-ai/telekinesis-illusion/blob/main/LICENSE).
 
-Full documentation: [Telekinesis Agentic OS: Illusion](https://docs.telekinesis.ai/data-engine/synthetic-datasets/overview.html).
+Full documentation: [Telekinesis Agentic OS: Illusion](https://docs.telekinesis.ai/data-engine/synthetic-data-generation/overview.html).
 
 | Synthetic | Segmentation | Depth |
 |:---------:|:------------:|:-----:|
@@ -158,7 +158,7 @@ The bin-picking worker uses the bundled
 options.
 
 The example sources are in
-[`src/telekinesis/illusion/examples/`](src/telekinesis/illusion/examples/).
+[`src/telekinesis/illusion/examples/`](https://github.com/telekinesis-ai/telekinesis-illusion/tree/main/src/telekinesis/illusion/examples).
 To adapt an example, copy the script or the YAML config and edit the copy.
 
 ### View generated datasets
@@ -184,6 +184,19 @@ lens "/path/to/synthetic/dataset"
 ```
 > [!NOTE]
 > `telekinesis-lens` is under active development. If you run into a bug or have feedback, please open an issue. We'd love to hear from you!
+
+## Public 3D model datasets
+
+The package includes scripts that download 3D models from public datasets and prepare them as
+normalized GLB files for use in worker configs:
+
+| Dataset | Script | License |
+|---|---|---|
+| [Google Scanned Objects](https://research.google/blog/scanned-objects-by-google-research-a-dataset-of-3d-scanned-common-household-items/) | `python -m telekinesis.illusion.scripts.prepare_gso_assets` | CC-BY 4.0 |
+| [ABC](https://deep-geometry.github.io/abc-dataset/) | `python -m telekinesis.illusion.scripts.prepare_abc_assets` | Not cleared for commercial use |
+
+The [asset preparation guide](https://github.com/telekinesis-ai/telekinesis-illusion/blob/main/src/telekinesis/illusion/asset_preparation/GUIDE.md)
+describes the commands, the asset layout and index, model IDs, and licensing.
 
 ## Benchmarks: synthetic vs. real training data
 
@@ -229,7 +242,7 @@ Find the documentation for Illusion at: [Telekinesis Agentic OS: Illusion](https
   author = {Telekinesis GmbH},
   title  = {Telekinesis-Illusion: Synthetic Data Generation for Robotics},
   year   = {2026},
-  url    = {https://gitlab.com/telekinesis/illusion},
+  url    = {https://github.com/telekinesis-ai/telekinesis-illusion},
   note   = {GPL-3.0-or-later}
 }
 ```
